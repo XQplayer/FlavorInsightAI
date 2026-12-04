@@ -1,9 +1,10 @@
+import { resultUnit } from './v2-concentration-units.mjs';
 export const V2_SAMPLE_HEADERS = Object.freeze([
   "样品名称", "样品分组", "矩阵名称", "样品类型", "样品形态",
   "液体样品添加量（mL）", "固体样品添加量（g）", "内标 CAS", "内标名称",
   "内标添加浓度（μg/mL）", "内标添加量（μL）", "体系液相体积（mL）",
   "体系体积口径", "顶空体系", "是否纳入内标体积",
-  "用户提供的内标终浓度（μg/mL）", "是否纳入分析", "备注",
+  "用户提供的内标终浓度（μg/mL）", "是否纳入分析", "结果单位", "用户提供的内标添加水平", "备注",
 ]);
 
 function fail(code, details = {}) {
@@ -48,6 +49,7 @@ export function normalizeV2Sample(row) {
   if (!["液体", "固体"].includes(sampleForm)) throw fail("INVALID_SAMPLE_FORM", { sampleForm });
   const liquidAmountMl = unavailable(row.liquidAmountMl) ? "NA" : nonnegative(row.liquidAmountMl, "INVALID_LIQUID_AMOUNT");
   const solidAmountG = unavailable(row.solidAmountG) ? "NA" : nonnegative(row.solidAmountG, "INVALID_SOLID_AMOUNT");
+  if(sampleForm==='固体' && !(solidAmountG>0))throw fail('INVALID_SOLID_AMOUNT');
   if ((sampleForm === "液体" && (liquidAmountMl === "NA" || solidAmountG !== "NA")) || (sampleForm === "固体" && (solidAmountG === "NA" || liquidAmountMl !== "NA"))) {
     throw fail("SAMPLE_AMOUNT_FORM_CONFLICT", { sampleForm, liquidAmountMl, solidAmountG });
   }
@@ -64,7 +66,9 @@ export function normalizeV2Sample(row) {
     internalStandardName: cleanText(row.internalStandardName),
     stockUgMl: nonnegative(row.stockUgMl, "INVALID_INTERNAL_STANDARD_CONCENTRATION"),
     spikeUl: nonnegative(row.spikeUl, "INVALID_INTERNAL_STANDARD_SPIKE"),
-    systemMl: nonnegative(row.systemMl, "INVALID_SYSTEM_VOLUME"),
+    systemMl: sampleForm==='固体'&&unavailable(row.systemMl)?'NA':nonnegative(row.systemMl, "INVALID_SYSTEM_VOLUME"),
+    resultUnit: resultUnit({...row,sampleForm}),
+    userIsLevel: unavailable(row.userIsLevel)?'NA':nonnegative(row.userIsLevel,'INVALID_USER_IS_LEVEL'),
     volumeBasis: basis(row.volumeBasis),
     headspaceSystem: cleanText(row.headspaceSystem),
     includeSpikeVolume: yesNo(row.includeSpikeVolume, true),

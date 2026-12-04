@@ -15,6 +15,7 @@ import './PlatformPages.css';
 
 const REPOSITORY_BASE = 'https://github.com/XQplayer/FlavorInsightAI/blob/main';
 const RAW_REPOSITORY_BASE = 'https://raw.githubusercontent.com/XQplayer/FlavorInsightAI/main';
+const SAMPLE_TEMPLATE_URL = new URL('../../../resources/shimadzu/templates/Shimadzu_Sample_Internal_Standard_Template.xlsx',import.meta.url).href;
 
 const COPY = Object.freeze({
   zh: {
@@ -78,7 +79,7 @@ const VERIFIED_RESOURCES = Object.freeze([
   {
     icon: FileSpreadsheet,
     kind: 'download',
-    href: `${RAW_REPOSITORY_BASE}/resources/shimadzu/templates/Shimadzu_Sample_Internal_Standard_Template.xlsx`,
+    href: SAMPLE_TEMPLATE_URL,
     zh: '样品与内标信息模板',
     en: 'Sample and internal-standard template',
     zhBody: '用于填写样品分组、形态、内标浓度、添加量与体系。',

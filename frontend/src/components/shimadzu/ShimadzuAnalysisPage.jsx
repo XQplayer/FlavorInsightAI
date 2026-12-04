@@ -1246,7 +1246,7 @@ export default function ShimadzuAnalysisPage({ embedded = false, language = 'zh'
                       }} />
                       <span><strong>{textFor(language, '启用估算参考 OAV', 'Enable estimated reference OAV')}</strong><small>{textFor(language, '默认关闭；启用后自动使用水中觉察阈值，在第六步后导出。固体样品仅作参考性评价。', 'Off by default; enabling it requires water thresholds and exports after Stage 6. Solid samples are reference-only.')}</small></span>
                     </label>
-                    {enableEstimatedReferenceOav && <details id="oav-help" className="shimadzu-parameter-help"><summary>{textFor(language, '查看参考 OAV 的计算与局限', 'View reference OAV method and limits')}</summary><p>{textFor(language, '公式：浓度（μg/mL）×1000÷水中觉察阈值（μg/L）。没有单值阈值时 OAV 写入 NA 并保留原因。此项为参考导出，不自动作为正式 QC 门禁。', 'Formula: concentration (μg/mL) × 1000 ÷ water threshold (μg/L). Missing scalar thresholds yield NA with a reason. This reference export is not an automatic QC gate.')}</p></details>}
+                    {enableEstimatedReferenceOav && <details id="oav-help" className="shimadzu-parameter-help"><summary>{textFor(language, '查看参考 OAV 的计算与局限', 'View reference OAV method and limits')}</summary><p>{textFor(language, '液体：浓度（μg/mL）×1000÷水中觉察阈值（μg/L）。固体质量含量（μg/kg或mg/kg）与水中阈值基准不兼容，OAV写入NA并说明原因。没有单值阈值时同样保留NA。此项为参考导出，不自动作为正式 QC 门禁。', 'Liquid: concentration (μg/mL) × 1000 ÷ water threshold (μg/L). Solid mass-basis content (μg/kg or mg/kg) is not directly comparable to a water threshold; OAV is NA with a reason. Missing scalar thresholds also yield NA. This reference export is not an automatic QC gate.')}</p></details>}
                   </fieldset>
                 )}
                 {!job && (

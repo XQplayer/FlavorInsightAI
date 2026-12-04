@@ -3,6 +3,7 @@ import {
   semiquantify,
   validateIsBackcalculation,
 } from "./semiquant.mjs";
+import { resultUnit, concentrationColumn, internalStandardLevel } from './v2-concentration-units.mjs';
 
 export const STAGE4_BASE_COLUMNS = Object.freeze([
   "CAS #", "Name", "Mol.Form", "Mol.Weight", "Proc.To", "Ret. Index", "Retention Index",
@@ -50,17 +51,21 @@ function buildSampleCalculations(stage3Data, configsByName) {
       basis: config.volumeBasis,
       method,
     };
-    const calculatedIsUgMl = finalIsConcentration(baseParameters);
+    const hasLiquidVolume=typeof config.systemMl==='number'&&config.systemMl>0;
+    if(!hasLiquidVolume && config.sampleForm!=='固体')throw fail('INVALID_SYSTEM_VOLUME',{sampleName});
+    const calculatedIsUgMl = hasLiquidVolume?finalIsConcentration(baseParameters):'NA';
     const normalizedUserFinal = normalizeUserFinal(config.userFinalUgMl);
-    const finalIsUgMl = finalIsConcentration({ ...baseParameters, userFinalUgMl: normalizedUserFinal });
+    if(!hasLiquidVolume&&normalizedUserFinal!==undefined)throw fail('LIQUID_VOLUME_REQUIRED_FOR_USER_FINAL',{sampleName});
+    const finalIsUgMl = hasLiquidVolume?finalIsConcentration({ ...baseParameters, userFinalUgMl: normalizedUserFinal }):'NA';
+    const level=internalStandardLevel(config,finalIsUgMl);
     const userFinalRelativeError = normalizedUserFinal === undefined
       ? "NA"
       : calculatedIsUgMl === 0
         ? (normalizedUserFinal === 0 ? 0 : "NA")
         : Math.abs(normalizedUserFinal - calculatedIsUgMl) / Math.abs(calculatedIsUgMl);
-    const backcalculation = isFinitePositive(standard.area)
+    const backcalculation = isFinitePositive(standard.area)&&typeof finalIsUgMl==='number'
       ? validateIsBackcalculation({ expectedUgMl: finalIsUgMl, backcalculatedUgMl: finalIsUgMl })
-      : { status: "FAIL", relativeError: "NA", issues: [{ severity: "FAIL", code: "INVALID_INTERNAL_STANDARD_AREA", message: "Internal-standard area is unavailable" }] };
+      : isFinitePositive(standard.area)?{status:'NOT_APPLICABLE',relativeError:'NA',issues:[]}: { status: "FAIL", relativeError: "NA", issues: [{ severity: "FAIL", code: "INVALID_INTERNAL_STANDARD_AREA", message: "Internal-standard area is unavailable" }] };
     output[sampleName] = {
       sampleName,
       sampleGroup: config.sampleGroup,
@@ -79,6 +84,10 @@ function buildSampleCalculations(stage3Data, configsByName) {
       calculatedIsUgMl,
       userFinalRelativeError,
       finalIsUgMl,
+      internalStandardMassUg:config.stockUgMl*config.spikeUl/1000,
+      sampleMassG:config.sampleForm==='固体'?config.solidAmountG:'NA',
+      resultUnit:resultUnit(config),
+      internalStandardLevel:level,
       backcalculation,
     };
   }
@@ -196,7 +205,7 @@ export function processV2SemiquantBatch({ stage3Data, sampleConfigs }) {
   const { authorities: authorityRows, conflicts: metadataConflicts } = collectMetadataAuthorities(stage3);
   const rowsByCas = groupRowsByCas(stage3);
   const columns = [...STAGE4_BASE_COLUMNS];
-  for (const sampleName of stage3.sampleOrder) columns.push(`${sampleName} Area`, `${sampleName}（μg/mL）`);
+  for (const sampleName of stage3.sampleOrder) columns.push(`${sampleName} Area`, concentrationColumn(sampleName,configsByName.get(sampleName)));
   const concentrationStatus = [];
   const rows = authorityRows.map((metadata) => {
     const cas = metadata["CAS #"];
@@ -221,7 +230,7 @@ export function processV2SemiquantBatch({ stage3Data, sampleConfigs }) {
           const quantified = semiquantify({
             analyteArea: area,
             isArea: sampleCalculations[sampleName].internalStandardArea,
-            isConcentration: sampleCalculations[sampleName].finalIsUgMl,
+            isConcentration: sampleCalculations[sampleName].internalStandardLevel,
           });
           concentration = quantified.value;
           status = quantified.status;
@@ -229,7 +238,7 @@ export function processV2SemiquantBatch({ stage3Data, sampleConfigs }) {
         }
       }
       row[`${sampleName} Area`] = area;
-      row[`${sampleName}（μg/mL）`] = concentration;
+      row[concentrationColumn(sampleName,config)] = concentration;
       concentrationStatus.push({
         cas,
         sampleName,
@@ -238,6 +247,7 @@ export function processV2SemiquantBatch({ stage3Data, sampleConfigs }) {
         areaStatus,
         internalStandardArea: sampleCalculations[sampleName].internalStandardArea,
         finalIsUgMl: sampleCalculations[sampleName].finalIsUgMl,
+        resultUnit:resultUnit(config),
         concentration,
         status,
         issues,
