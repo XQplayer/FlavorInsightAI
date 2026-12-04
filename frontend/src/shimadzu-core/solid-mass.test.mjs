@@ -1,10 +1,21 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import {readFile} from 'node:fs/promises';
+import {createHash} from 'node:crypto';
 import { normalizeV2Sample } from './v2-sample-config.mjs';
 import { processV2SemiquantBatch, STAGE4_BASE_COLUMNS } from './v2-semiquant-stage.mjs';
 import { processV2Statistics } from './v2-statistics-stage.mjs';
 import { splitV2Matrices } from './v2-matrix-split-stage.mjs';
 import { internalStandardLevel } from './v2-concentration-units.mjs';
+
+test('local computation provenance hashes are portable between Windows and Linux',async()=>{
+  const manifest=JSON.parse(await readFile(new URL('./source-manifest.json',import.meta.url),'utf8'));
+  for(const item of manifest.files.filter(f=>f.source.startsWith('frontend/'))){
+    assert.equal(item.hashNormalization,'utf8-lf');
+    const text=await readFile(new URL('./'+item.name,import.meta.url),'utf8');
+    assert.equal(createHash('sha256').update(text.replace(/\r\n/g,'\n'),'utf8').digest('hex'),item.sha256,item.name);
+  }
+});
 
 export function solidFixture(unit='μg/kg',form='固体') {
   const names=['S1','S2','S3'];
