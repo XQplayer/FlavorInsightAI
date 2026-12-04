@@ -14,6 +14,7 @@ import { shimadzuCompoundEnrichmentService } from '../lib/shimadzuCompoundEnrich
 import { shimadzuCasRecoveryService } from '../lib/shimadzuCasRecovery.js'
 import { shimadzuWaterDetectionThresholdService, WATER_DETECTION_THRESHOLD_COLUMNS } from '../lib/shimadzuWaterDetectionThreshold.js'
 import { V2_COMPOUND_IDENTITY_COLUMNS } from '../shimadzu-core/v2-identity-columns.mjs'
+import { resultUnit } from '../shimadzu-core/v2-concentration-units.mjs'
 import { readSampleConfiguration, readWorkbookSheets, writeTableWorkbook } from './shimadzuWorkbook.js'
 
 export const V2_STAGE_DIRECTORIES = Object.freeze([
@@ -59,21 +60,25 @@ function recordTable(name, records, columns = HIT1_OUTPUT_COLUMNS) {
   return { name, columns: [...columns], rows: clone(records ?? []) }
 }
 
-function estimatedReferenceOavTable(stage4Data) {
+export function estimatedReferenceOavTable(stage4Data) {
   const rowByCas = new Map(stage4Data.table.rows.map(row => [String(row['CAS #'] || '').trim(), row]))
   const sampleByName = new Map(stage4Data.sampleConfigs.map(sample => [sample.sampleName, sample]))
-  const columns = ['CAS', 'Name', '样品名称', '样品形态', '浓度（μg/mL）', ...WATER_DETECTION_THRESHOLD_COLUMNS, '估算参考 OAV', 'OAV说明']
+  const columns = ['CAS', 'Name', '样品名称', '样品形态', '浓度', '浓度单位', ...WATER_DETECTION_THRESHOLD_COLUMNS, '估算参考 OAV', 'OAV说明']
   const rows = stage4Data.concentrationStatus.map(entry => {
     const source = rowByCas.get(String(entry.cas || '').trim()) || {}
     const threshold = Number(source['水中觉察阈值（μg/L）'])
     const concentration = Number(entry.concentration)
-    const usable = Number.isFinite(concentration) && concentration >= 0 && Number.isFinite(threshold) && threshold > 0
+    const config=sampleByName.get(entry.sampleName)
+    const unit=resultUnit(config)
+    const isSolid=config?.sampleForm==='固体'
+    const usable = !isSolid && typeof entry.concentration==='number' && Number.isFinite(concentration) && concentration >= 0 && Number.isFinite(threshold) && threshold > 0
     return {
       CAS: entry.cas || 'NA', Name: source.Name || 'NA', '样品名称': entry.sampleName || 'NA', '样品形态': sampleByName.get(entry.sampleName)?.sampleForm || 'NA',
-      '浓度（μg/mL）': Number.isFinite(concentration) ? concentration : 'NA',
+      '浓度': typeof entry.concentration==='number'&&Number.isFinite(concentration) ? concentration : 'NA',
+      '浓度单位':unit,
       '水中觉察阈值原始数据': source['水中觉察阈值原始数据'] || 'NA', '水中觉察阈值来源': source['水中觉察阈值来源'] || 'NA', '水中觉察阈值（μg/L）': Number.isFinite(threshold) ? threshold : 'NA',
       '估算参考 OAV': usable ? concentration * 1000 / threshold : 'NA',
-      'OAV说明': usable ? '浓度（μg/mL）×1000÷水中觉察阈值（μg/L）；非水基质仅作参考。' : '缺少可用浓度或单值水中觉察阈值。',
+      'OAV说明': isSolid?'固体质量含量与水中阈值（μg/L）基准不兼容，未假设密度或跨介质换算。':usable ? '浓度（μg/mL）×1000÷水中觉察阈值（μg/L）；非水基质仅作参考。' : '缺少可用浓度或单值水中觉察阈值。',
     }
   })
   return { columns, rows }
@@ -425,7 +430,7 @@ function stage6(stage5Data) {
 
 function workbookSpecs(index, data) {
   if (index === 0) return [
-    { file: '00_样品与内标配置.xlsx', sheets: [{ name: '样品与内标信息', columns: V2_SAMPLE_HEADERS, rows: data.samples.map(sample => Object.fromEntries(V2_SAMPLE_HEADERS.map((header, i) => [header, [sample.sampleName, sample.sampleGroup, sample.matrixName, sample.sampleType, sample.sampleForm, sample.liquidAmountMl, sample.solidAmountG, sample.internalStandardCas, sample.internalStandardName, sample.stockUgMl, sample.spikeUl, sample.systemMl, sample.volumeBasis, sample.headspaceSystem, sample.includeSpikeVolume, sample.userFinalUgMl, sample.includeInAnalysis, sample.notes][i]]))) }] },
+    { file: '00_样品与内标配置.xlsx', sheets: [{ name: '样品与内标信息', columns: V2_SAMPLE_HEADERS, rows: data.samples.map(sample => Object.fromEntries(V2_SAMPLE_HEADERS.map((header, i) => [header, [sample.sampleName, sample.sampleGroup, sample.matrixName, sample.sampleType, sample.sampleForm, sample.liquidAmountMl, sample.solidAmountG, sample.internalStandardCas, sample.internalStandardName, sample.stockUgMl, sample.spikeUl, sample.systemMl, sample.volumeBasis, sample.headspaceSystem, sample.includeSpikeVolume, sample.userFinalUgMl, sample.includeInAnalysis, sample.resultUnit, sample.userIsLevel, sample.notes][i]]))) }] },
     { file: '00_输入清单.xlsx', sheets: [{ name: '输入清单', columns: ['项目', '数量'], rows: [{ 项目: '样品', 数量: data.counts.samples }, { 项目: '原始工作表', 数量: data.counts.sheets }] }] },
     { file: '00_输入配置报告.xlsx', sheets: [{ name: '报告', columns: ['检查项', '状态', '说明'], rows: [{ 检查项: 'OAV', 状态: 'PASS', 说明: '未执行' }, { 检查项: '样品配置', 状态: 'PASS', 说明: `${data.counts.samples}个样品` }] }] },
   ]
@@ -458,7 +463,7 @@ function workbookSpecs(index, data) {
   }
   if (index === 4) return [
     { file: '04_全样品_峰面积与浓度.xlsx', sheets: [table('峰面积与浓度', data.table)] },
-    { file: '04_半定量计算报告.xlsx', sheets: [{ name: '计算说明', columns: ['项目', '内容'], rows: [{ 项目: '响应因子', 内容: 1 }, { 项目: 'OAV', 内容: '未执行' }, { 项目: '样品数', 内容: data.counts.samples }] }, { name: '浓度状态', columns: ['样品', 'CAS', '状态', '浓度'], rows: data.concentrationStatus.map(entry => ({ 样品: entry.sampleName, CAS: entry.cas, 状态: entry.status, 浓度: entry.concentration })) }] },
+    { file: '04_半定量计算报告.xlsx', sheets: [{ name: '计算说明', columns: ['项目', '内容'], rows: [{ 项目: '响应因子', 内容: 1 }, { 项目: 'OAV', 内容: '未执行' }, { 项目: '样品数', 内容: data.counts.samples }] }, { name: '内标与质量基准', columns: ['样品','内标质量（μg）','固体样品质量（g）','内标添加水平','结果单位','液相内标终浓度（μg/mL，仅审计）'], rows: Object.values(data.sampleCalculations).map(c=>({'样品':c.sampleName,'内标质量（μg）':c.internalStandardMassUg,'固体样品质量（g）':c.sampleMassG,'内标添加水平':c.internalStandardLevel,'结果单位':c.resultUnit,'液相内标终浓度（μg/mL，仅审计）':c.finalIsUgMl})) }, { name: '浓度状态', columns: ['样品', 'CAS', '状态', '浓度','单位'], rows: data.concentrationStatus.map(entry => ({ 样品: entry.sampleName, CAS: entry.cas, 状态: entry.status, 浓度: entry.concentration,单位:entry.resultUnit })) }] },
     ...(data.compoundAudit?.length ? [{ file: '04_化合物信息审核表.xlsx', sheets: [{ name: '化合物审核', columns: ['CAS', 'SMILES', '结构来源', 'SMARTS 命中规则', '分类方法', '可靠性', '失败原因', '查询时间'], rows: data.compoundAudit }] }] : []),
   ]
   if (index === 5) {

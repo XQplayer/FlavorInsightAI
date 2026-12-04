@@ -1,3 +1,4 @@
+import { concentrationColumn,commonResultUnit } from './v2-concentration-units.mjs';
 function fail(code, details = {}) {
   return Object.assign(new Error(code), { code, ...details });
 }
@@ -59,11 +60,16 @@ export function processV2Statistics({ stage4Data, cvThreshold = 30, enableCvScre
   if (typeof enableCvScreening !== "boolean") throw fail("INVALID_CV_SCREENING_FLAG");
   if (!Array.isArray(source.sampleOrder) || !Array.isArray(source.groupOrder) || !Array.isArray(source.sampleConfigs)) throw fail("INVALID_STAGE4_STRUCTURE");
   const samplesByGroup = groupSamples(source);
+  const configsByName=new Map(source.sampleConfigs.map(c=>[c.sampleName,c]));
+  const sampleColumn=name=>concentrationColumn(name,configsByName.get(name));
+  const unitsByGroup=new Map([...samplesByGroup].map(([g,names])=>[g,commonResultUnit(names.map(n=>configsByName.get(n)))]));
+  const meanColumn=(g,label)=>`${g} ${label}（${unitsByGroup.get(g)}）`;
   const identityColumns = V2_OPTIONAL_COMPOUND_METADATA_COLUMNS.filter(column => source.table.columns.includes(column));
   const expectedColumns = ["CAS #", "Name", ...identityColumns];
-  for (const sampleName of source.sampleOrder) expectedColumns.push(`${sampleName}（μg/mL）`);
+  for (const sampleName of source.sampleOrder) expectedColumns.push(sampleColumn(sampleName));
+  for(const column of expectedColumns)if(!source.table.columns.includes(column))throw fail('MISSING_CONCENTRATION_COLUMN',{column});
   const meanColumns = ["CAS #", "Name", ...identityColumns];
-  for (const sampleGroup of source.groupOrder) meanColumns.push(`${sampleGroup} Mean（μg/mL）`, `${sampleGroup} SD（μg/mL）`);
+  for (const sampleGroup of source.groupOrder) meanColumns.push(meanColumn(sampleGroup,'Mean'),meanColumn(sampleGroup,'SD'));
 
   const triplicateBeforeRows = [];
   const triplicateAfterRows = [];
@@ -83,14 +89,14 @@ export function processV2Statistics({ stage4Data, cvThreshold = 30, enableCvScre
     const meanPre = { "CAS #": cas, Name: sourceRow.Name, ...identity };
     const meanPost = { "CAS #": cas, Name: sourceRow.Name, ...identity };
     for (const sampleName of source.sampleOrder) {
-      const value = sourceRow[`${sampleName}（μg/mL）`] ?? "NA";
+      const value = sourceRow[sampleColumn(sampleName)] ?? "NA";
       if (!(value === "NA" || numeric(value))) throw fail("INVALID_STAGE4_CONCENTRATION", { cas, sampleName, value });
-      pre[`${sampleName}（μg/mL）`] = value;
-      post[`${sampleName}（μg/mL）`] = value;
+      pre[sampleColumn(sampleName)] = value;
+      post[sampleColumn(sampleName)] = value;
     }
     for (const sampleGroup of source.groupOrder) {
       const names = samplesByGroup.get(sampleGroup);
-      const values = names.map((name) => pre[`${name}（μg/mL）`]);
+      const values = names.map((name) => pre[sampleColumn(name)]);
       const valid = values.filter(numeric);
       let mean = "NA";
       let sd = "NA";
@@ -109,22 +115,22 @@ export function processV2Statistics({ stage4Data, cvThreshold = 30, enableCvScre
         status = "Incomplete_Triplicate";
       }
       const imputationInfo = imputationText(source, sampleGroup, cas);
-      const stats = { cas, name: sourceRow.Name, sampleGroup, sampleNames: [...names], concentrations: [...values], mean, sd, cv, cvThreshold, imputationInfo, status };
+      const stats = { cas, name: sourceRow.Name, sampleGroup, resultUnit:unitsByGroup.get(sampleGroup), sampleNames: [...names], concentrations: [...values], mean, sd, cv, cvThreshold, imputationInfo, status };
       groupStatistics.push(stats);
-      meanPre[`${sampleGroup} Mean（μg/mL）`] = mean;
-      meanPre[`${sampleGroup} SD（μg/mL）`] = sd;
+      meanPre[meanColumn(sampleGroup,'Mean')] = mean;
+      meanPre[meanColumn(sampleGroup,'SD')] = sd;
       if (enableCvScreening && status === "Filtered_CV_Above_Threshold") {
-        for (const name of names) post[`${name}（μg/mL）`] = "NA";
-        meanPost[`${sampleGroup} Mean（μg/mL）`] = "NA";
-        meanPost[`${sampleGroup} SD（μg/mL）`] = "NA";
+        for (const name of names) post[sampleColumn(name)] = "NA";
+        meanPost[meanColumn(sampleGroup,'Mean')] = "NA";
+        meanPost[meanColumn(sampleGroup,'SD')] = "NA";
         cvReport.push({
           ...stats,
-          filteredColumns: names.map((name) => `${name}（μg/mL）`),
+          filteredColumns: names.map(sampleColumn),
           reason: `CV ${cv} > ${cvThreshold}%`,
         });
       } else {
-        meanPost[`${sampleGroup} Mean（μg/mL）`] = mean;
-        meanPost[`${sampleGroup} SD（μg/mL）`] = sd;
+        meanPost[meanColumn(sampleGroup,'Mean')] = mean;
+        meanPost[meanColumn(sampleGroup,'SD')] = sd;
       }
     }
     triplicateBeforeRows.push(pre);
@@ -135,7 +141,7 @@ export function processV2Statistics({ stage4Data, cvThreshold = 30, enableCvScre
 
   const allScreenedRows = source.table.rows.map((row) => ({ "CAS #": row["CAS #"], Name: row.Name, ...Object.fromEntries(identityColumns.map(column => [column, row[column] ?? "NA"])) }));
   const finalRowsInSourceOrder = triplicateAfterRows
-    .filter((row) => source.sampleOrder.some((name) => numeric(row[`${name}（μg/mL）`])))
+    .filter((row) => source.sampleOrder.some((name) => numeric(row[sampleColumn(name)])))
     .map((row) => ({ "CAS #": row["CAS #"], Name: row.Name, ...Object.fromEntries(identityColumns.map(column => [column, row[column] ?? "NA"])) }));
   const standards = configuredStandards(source);
   const finalAnalysisRows = [

@@ -1,10 +1,13 @@
 import * as XLSX from 'xlsx'
 
 import { recoverExcelDateCas } from '../shimadzu-core/cas-identity-recovery.mjs'
+import { resultUnit as sampleResultUnit } from '../shimadzu-core/v2-concentration-units.mjs'
 
 const clean = value => String(value ?? '').trim()
+const headerKey=value=>clean(value).replaceAll('µ','μ').replace(/\s+/g,'').replace(/(?:[μu]g|mg|ng)\/(?:mL|kg)|mL|[μu]L|g/g,'').replace(/按结果单位/g,'').replace(/[（()）]/g,'')
+const headerUnit=value=>clean(value).replaceAll('µ','μ').match(/(?:[μu]g|mg|ng)\/(?:mL|kg)|μL|mL|kg|mg|μg|g/)?.[0]?.replace(/^ug\//,'μg/')
 const valueOf = (row, headers, ...names) => {
-  for (const name of names) if (headers.has(name)) return row[headers.get(name)]
+  for (const name of names) if (headers.has(headerKey(name))) return row[headers.get(headerKey(name))]
   return ''
 }
 const inferGroup = sampleName => clean(sampleName).match(/^(.*?)(?:[-_]?)([123])$/)?.[1] || clean(sampleName)
@@ -98,18 +101,34 @@ export function readSampleConfiguration(bytes) {
   const sheet = sheets.find(entry => entry.rows.some(row => row.cells.includes('样品名称')))
   if (!sheet) throw Object.assign(new Error('SAMPLE_CONFIGURATION_SHEET_MISSING'), { code: 'SAMPLE_CONFIGURATION_SHEET_MISSING' })
   const headerIndex = sheet.rows.findIndex(row => row.cells.includes('样品名称'))
-  const headers = new Map(sheet.rows[headerIndex].cells.map((value, index) => [clean(value), index]))
+  const headerCells=sheet.rows[headerIndex].cells
+  const headers = new Map()
+  for(const [index,value] of headerCells.entries()) {
+    const key=headerKey(value)
+    if(!key)continue
+    if(headers.has(key))throw Object.assign(new Error('DUPLICATE_SAMPLE_HEADER'),{code:'DUPLICATE_SAMPLE_HEADER',header:value})
+    headers.set(key,index)
+    const unit=headerUnit(value)
+    if(unit&&/内标(?:添加|储备液)浓度|用户提供的内标终浓度/.test(key)&&unit!=='μg/mL'&&unit!=='ug/mL')throw Object.assign(new Error('UNSUPPORTED_SAMPLE_HEADER_UNIT'),{code:'UNSUPPORTED_SAMPLE_HEADER_UNIT',header:value})
+    const expectedUnit={'固体样品添加量':'g','液体样品添加量':'mL','内标添加量':'μL','体系液相体积':'mL'}[key]
+    if(unit&&expectedUnit&&unit!==expectedUnit)throw Object.assign(new Error('UNSUPPORTED_SAMPLE_HEADER_UNIT'),{code:'UNSUPPORTED_SAMPLE_HEADER_UNIT',header:value})
+  }
   const samples = []
   for (const source of sheet.rows.slice(headerIndex + 1)) {
     const row = source.cells
     const sampleName = clean(valueOf(row, headers, '样品名称'))
     if (!sampleName) continue
     const sampleForm = clean(valueOf(row, headers, '样品形态')) || '液体'
+    const amountUnit=headerUnit(headerCells[headers.get('样品添加量')])
+    if(amountUnit&&amountUnit!==(sampleForm==='固体'?'g':'mL'))throw Object.assign(new Error('SAMPLE_AMOUNT_UNIT_MISMATCH'),{code:'SAMPLE_AMOUNT_UNIT_MISMATCH',sampleName,sourceRow:source.sourceRow})
+    const levelUnit=headerUnit(headerCells[headers.get('用户提供的内标添加水平')])
+    const selectedUnit=sampleResultUnit({sampleForm,resultUnit:clean(valueOf(row,headers,'结果单位'))})
+    if(levelUnit&&levelUnit!==selectedUnit)throw Object.assign(new Error('IS_LEVEL_HEADER_UNIT_MISMATCH'),{code:'IS_LEVEL_HEADER_UNIT_MISMATCH',sampleName})
     const legacyAmount = valueOf(row, headers, '样品添加量')
-    const liquidAmountMl = headers.has('液体样品添加量（mL）')
+    const liquidAmountMl = headers.has(headerKey('液体样品添加量（mL）'))
       ? valueOf(row, headers, '液体样品添加量（mL）')
       : sampleForm === '液体' ? legacyAmount : 'NA'
-    const solidAmountG = headers.has('固体样品添加量（g）')
+    const solidAmountG = headers.has(headerKey('固体样品添加量（g）'))
       ? valueOf(row, headers, '固体样品添加量（g）')
       : sampleForm === '固体' ? legacyAmount : 'NA'
     const rawStandard = clean(valueOf(row, headers, '内标', '内标 CAS', '内标CAS'))
@@ -131,7 +150,9 @@ export function readSampleConfiguration(bytes) {
       volumeBasis: valueOf(row, headers, '体系体积口径') || '加内标前',
       headspaceSystem: valueOf(row, headers, '顶空体系', '顶空体系说明'),
       includeSpikeVolume: valueOf(row, headers, '是否纳入内标体积', '计算方法') || '是',
-      userFinalUgMl: valueOf(row, headers, '用户提供的内标终浓度（μg/mL）', '用户提供的内标终浓度') || 'NA',
+      userFinalUgMl: clean(valueOf(row, headers, '用户提供的内标终浓度（μg/mL）', '用户提供的内标终浓度'))===''?'NA':valueOf(row, headers, '用户提供的内标终浓度（μg/mL）', '用户提供的内标终浓度'),
+      resultUnit: selectedUnit,
+      userIsLevel: clean(valueOf(row,headers,'用户提供的内标添加水平'))===''?'NA':valueOf(row,headers,'用户提供的内标添加水平'),
       includeInAnalysis: valueOf(row, headers, '是否纳入分析') || '是',
       notes: clean(valueOf(row, headers, '备注')),
       sourceRow: source.sourceRow,
@@ -140,7 +161,7 @@ export function readSampleConfiguration(bytes) {
   return { samples, sheetName: sheet.name }
 }
 
-const calculatedColumn = name => /（μg\/mL）|\b(?:Mean|SD|CV)\b/i.test(name)
+const calculatedColumn = name => /（(?:μg\/mL|μg\/kg|mg\/kg)）|\b(?:Mean|SD|CV)\b/i.test(name)
 
 export function writeTableWorkbook(sheets) {
   const workbook = XLSX.utils.book_new()

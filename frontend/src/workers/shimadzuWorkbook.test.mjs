@@ -53,7 +53,7 @@ test('maps the approved sample template to V2 configuration fields', async () =>
     sampleForm: '液体', liquidAmountMl: 5, solidAmountG: 'NA', internalStandardCas: '123-96-6',
     internalStandardName: '2-Octanol', stockUgMl: 100, spikeUl: 10, systemMl: 5,
     volumeBasis: '加内标前', headspaceSystem: '20 mL顶空瓶；5 mL饱和NaCl溶液', includeSpikeVolume: '是',
-    userFinalUgMl: 'NA', includeInAnalysis: '是', notes: '虚构数据，仅用于验证模板结构', sourceRow: 2,
+    userFinalUgMl: 'NA', resultUnit:'μg/mL',userIsLevel:'NA', includeInAnalysis: '是', notes: '虚构数据，仅用于验证模板结构', sourceRow: 2,
   })
 })
 

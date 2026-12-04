@@ -1,3 +1,4 @@
+import { concentrationColumn,commonResultUnit } from './v2-concentration-units.mjs';
 const fail = (code, details = {}) => Object.assign(new Error(code), { code, ...details });
 
 function requireTable(stage5Data, key) {
@@ -56,9 +57,10 @@ export function splitV2Matrices({ stage5Data }) {
   const matrices = matrixOrder.map((matrixName) => {
     const sampleNames = sampleOrder.filter((sample) => configBySample.get(sample).matrixName === matrixName);
     const groupNames = groupOrder.filter((group) => sampleNames.some((sample) => configBySample.get(sample).sampleGroup === group));
+    const unit=commonResultUnit(sampleNames.map(n=>configBySample.get(n)));
     if (sampleNames.length === 0 || groupNames.length === 0) throw fail("EMPTY_MATRIX", { matrixName });
-    const triplicateColumns = ["CAS #", "Name", ...identityColumns, ...sampleNames.map((sample) => `${sample}（μg/mL）`)];
-    const meanColumns = ["CAS #", "Name", ...identityColumns, ...groupNames.map((group) => `${group} Mean（μg/mL）`)];
+    const triplicateColumns = ["CAS #", "Name", ...identityColumns, ...sampleNames.map((sample) => concentrationColumn(sample,configBySample.get(sample)))];
+    const meanColumns = ["CAS #", "Name", ...identityColumns, ...groupNames.map((group) => `${group} Mean（${unit}）`)];
     return {
       matrixName,
       sampleNames,
