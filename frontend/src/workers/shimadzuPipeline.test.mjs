@@ -6,6 +6,7 @@ import JSZip from 'jszip'
 
 import { createPartialFailureArchive, createPartialCancellationArchive, runShimadzuBrowserPipeline as runPipeline } from './shimadzuPipeline.js'
 import { createShimadzuWaterDetectionThresholdService } from '../lib/shimadzuWaterDetectionThreshold.js'
+import { createShimadzuCompoundEnrichmentService } from '../lib/shimadzuCompoundEnrichment.js'
 
 // Node has no browser origin: load the real public databases explicitly.
 const waterThresholds = createShimadzuWaterDetectionThresholdService({
@@ -95,6 +96,38 @@ test('warns when identity lookup fails instead of marking an NA-only enrichment 
   const stage = JSON.parse(await zip.file('04_跨样品合并与半定量/data.json').async('string'))
   assert.equal(manifest.severity, 'WARN')
   assert.ok(stage.issues.some(issue => issue.code === 'COMPOUND_ENRICHMENT_INCOMPLETE'))
+})
+
+test('finishes the archive and retains concentrations and thresholds when both classification routes are down', async () => {
+  const [rawBytes, sampleBytes] = await Promise.all([
+    readFile(resource('Shimadzu_Raw_Workbook_Example.xlsx')),
+    readFile(resource('Shimadzu_Sample_Internal_Standard_Template.xlsx')),
+  ])
+  const enrichment = createShimadzuCompoundEnrichmentService({
+    proxyUrl: 'https://proxy.example.test',
+    fetchImpl: async url => {
+      if (url.endsWith('/health')) return { ok: false, status: 404 }
+      if (url.endsWith('/aroma_data_merged.json')) return { ok: true, json: async () => [] }
+      if (url.startsWith('https://pubchem.ncbi.nlm.nih.gov/')) return { ok: false, status: 503 }
+      assert.fail(`Unexpected request: ${url}`)
+    },
+  })
+  const common = { rawBytes, sampleBytes, enableWaterDetectionThreshold: true }
+  const baseline = await runShimadzuBrowserPipeline(common)
+  const result = await runShimadzuBrowserPipeline({ ...common, enableClassification: true, enrichCasValues: enrichment.enrichCasValues })
+  assert.equal(result.status, 'PASS')
+  assert.equal(result.manifests[4].severity, 'WARN')
+  assert.deepEqual(result.stages[4].concentrationStatus, baseline.stages[4].concentrationStatus)
+  for (const row of result.stages[4].table.rows) {
+    assert.equal(row.化合物分类, 'NA')
+    const reference = baseline.stages[4].table.rows.find(item => item['CAS #'] === row['CAS #'])
+    assert.equal(row['水中觉察阈值（μg/L）'], reference['水中觉察阈值（μg/L）'])
+  }
+  const zip = await JSZip.loadAsync(result.archiveBytes)
+  assert.ok(zip.file('04_跨样品合并与半定量/04_化合物信息审核表.xlsx'))
+  assert.ok(Object.keys(zip.files).some(path => path.startsWith('06_按矩阵拆分/') && path.endsWith('.xlsx')))
+  assert.ok(result.stages[4].compoundAudit.length > 0)
+  assert.ok(result.stages[4].compoundAudit.every(entry => /HTTP_404.*HTTP_503/.test(entry.失败原因)))
 })
 
 test('builds a downloadable partial archive with structured gate details', async () => {

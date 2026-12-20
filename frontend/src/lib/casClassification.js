@@ -5,10 +5,11 @@ const NA_CLASSIFICATION = Object.freeze({
   主要化合物类别: 'NA',
 })
 
-const extractSmiles = payload => {
-  const property = payload?.PropertyTable?.Properties?.[0]
-  return property?.IsomericSMILES || property?.CanonicalSMILES || property?.SMILES || property?.ConnectivitySMILES || ''
-}
+export const pubChemStructureUrl = (cas, { includeTitle = false } = {}) =>
+  `https://pubchem.ncbi.nlm.nih.gov/rest/pug/compound/name/${encodeURIComponent(cas)}/property/${includeTitle ? 'Title,' : ''}IsomericSMILES,CanonicalSMILES/JSON`
+
+export const pubChemSmiles = property =>
+  property?.IsomericSMILES || property?.CanonicalSMILES || property?.SMILES || property?.ConnectivitySMILES || ''
 
 export const createCasClassificationService = ({
   fetchImpl = fetch,
@@ -21,10 +22,10 @@ export const createCasClassificationService = ({
     if (!cache.has(normalizedCas)) {
       cache.set(normalizedCas, (async () => {
         try {
-          const url = `https://pubchem.ncbi.nlm.nih.gov/rest/pug/compound/name/${encodeURIComponent(normalizedCas)}/property/IsomericSMILES,CanonicalSMILES/JSON`
+          const url = pubChemStructureUrl(normalizedCas)
           const response = await fetchImpl(url)
           if (!response.ok) return NA_CLASSIFICATION
-          const smiles = extractSmiles(await response.json())
+          const smiles = pubChemSmiles((await response.json())?.PropertyTable?.Properties?.[0])
           if (!smiles) return NA_CLASSIFICATION
         const result = await classify(smiles)
         if (!result?.reliable || !result?.zh) return NA_CLASSIFICATION

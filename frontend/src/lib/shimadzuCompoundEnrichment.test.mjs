@@ -97,3 +97,38 @@ test('records a classifier initialization failure instead of reporting high reli
   assert.equal(entry.audit['可靠性'], '低')
   assert.match(entry.audit['失败原因'], /classification_unavailable/)
 })
+
+test('classifies valid structures through PubChem directly when the proxy health endpoint is unavailable', async () => {
+  let proxyOnline = false
+  const service = createShimadzuCompoundEnrichmentService({
+    proxyUrl: 'https://proxy.example.test',
+    fetchImpl: async url => {
+      if (url.endsWith('/health')) return { ok: proxyOnline, status: proxyOnline ? 200 : 404, json: async () => ({ ok: true }) }
+      if (url.endsWith('/aroma_data_merged.json')) return { ok: true, json: async () => [{ cas: '106-30-9', chinese_name: '庚酸乙酯' }] }
+      if (url.startsWith('https://pubchem.ncbi.nlm.nih.gov/') && url.includes('/name/106-30-9/property/')) {
+        return { ok: true, json: async () => ({ PropertyTable: { Properties: [{ CID: 7797, SMILES: 'CCCCCCC(=O)OCC', ConnectivitySMILES: 'CCCCCCC(=O)OCC', Title: 'Ethyl Heptanoate' }] } }) }
+      }
+      if (proxyOnline && url.includes('/pubchem?')) return { ok: true, json: async () => ({ found: true, cid: 7797, title: 'Ethyl Heptanoate', smiles: 'CCCCCCC(=O)OCC' }) }
+      if (proxyOnline && url.includes('/fema?')) return { ok: true, json: async () => ({ found: true, fema_number: '2437' }) }
+      if (proxyOnline && url.includes('/flavordb?')) return { ok: true, json: async () => ({ found: true, cid: 7797, functional_groups: ['carboxylic acid ester'] }) }
+      assert.fail(`Unexpected request: ${url}`)
+    },
+    classifySmiles: async smiles => {
+      assert.equal(smiles, 'CCCCCCC(=O)OCC')
+      return { zh: '酯类', method: 'SMARTS', reliable: true, matches: [{ key: 'esters' }] }
+    },
+  })
+  const first = (await service.enrichCasValues(['106-30-9'])).get('106-30-9')
+  assert.equal(first.identity.中文名, '庚酸乙酯')
+  assert.equal(first.identity.化合物分类, '酯类')
+  assert.equal(first.identity.主要官能团, 'NA')
+  assert.equal(first.identity.FEMA编号, 'NA')
+  assert.match(first.audit.结构来源, /PubChem.*直连/)
+  assert.equal(first.audit['SMARTS 命中规则'], 'esters')
+  assert.match(first.audit.失败原因, /HTTP_404/)
+  proxyOnline = true
+  const recovered = (await service.enrichCasValues(['106-30-9'])).get('106-30-9')
+  assert.equal(recovered.identity.主要官能团, 'carboxylic acid ester')
+  assert.equal(recovered.identity['FlavorDB2 CID'], '7797')
+  assert.equal(recovered.audit.失败原因, 'NA')
+})

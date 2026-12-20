@@ -7,6 +7,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
 const dist = path.join(root, 'frontend/dist')
 const live = process.env.SHIMADZU_E2E_LIVE === '1'
+const proxyDown = !live && process.env.SHIMADZU_E2E_PROXY_DOWN === '1'
 const { chromium } = await import(process.env.CODEX_E2E_PLAYWRIGHT || pathToFileURL(path.resolve(path.dirname(process.execPath), '../node_modules/playwright/index.mjs')).href)
 const { default: JSZip } = await import(pathToFileURL(path.join(root, 'frontend/node_modules/jszip/lib/index.js')).href)
 const server = http.createServer(async (request, response) => {
@@ -32,14 +33,29 @@ try {
     if (request.url().includes('book_flavor_chemistry_index.json')) bookLoads += 1
     if (request.url().includes('/compound?')) compoundCalls += 1
   })
-  if (!live) await context.route('https://flavorthresholddb-api.onrender.com/**', async route => {
+  if (!live) await context.route(url => url.hostname === 'flavorthresholddb-api.onrender.com' || url.host === '127.0.0.1:8787', async route => {
     const url = new URL(route.request().url())
+    if (proxyDown) {
+      await route.fulfill({ status: 404, headers: { 'access-control-allow-origin': '*' } })
+      return
+    }
     let body = { found: false }
     if (url.pathname === '/health') body = { ok: true }
     if (url.pathname === '/pubchem' && url.searchParams.get('cas') === '141-78-6') body = { found: true, cid: 8857, title: 'ETHYL ACETATE', smiles: 'CCOC(=O)C' }
     if (url.pathname === '/flavordb' && url.searchParams.get('cid') === '8857') body = { found: true, cid: 8857, common_name: 'ethyl acetate', functional_groups: ['carboxylic acid derivative', 'carboxylic acid ester'], flavor_profile: ['fruity'] }
     if (url.pathname === '/fema' && url.searchParams.get('cas') === '141-78-6') body = { found: true, fema_number: '2414', flavor_profile: 'Fruity' }
     await route.fulfill({ status: 200, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: JSON.stringify(body) })
+  })
+  if (proxyDown) await context.route('https://pubchem.ncbi.nlm.nih.gov/**', async route => {
+    const isEthylAcetate = new URL(route.request().url()).pathname.includes('/name/141-78-6/property/')
+    await route.fulfill({
+      status: isEthylAcetate ? 200 : 404,
+      contentType: 'application/json',
+      headers: { 'access-control-allow-origin': '*' },
+      body: JSON.stringify(isEthylAcetate ? {
+        PropertyTable: { Properties: [{ CID: 8857, Title: 'Ethyl Acetate', SMILES: 'CCOC(=O)C' }] },
+      } : {}),
+    })
   })
   const page = await context.newPage()
   const baseUrl = live ? 'https://xqplayer.github.io/FlavorInsightAI/' : `http://127.0.0.1:${server.address().port}/FlavorInsightAI/`
@@ -73,14 +89,20 @@ try {
   const stage4 = JSON.parse(await zip.file('04_跨样品合并与半定量/data.json').async('string'))
   const ethyl = stage4.table.rows.find(row => row['CAS #'] === '141-78-6')
   assert.equal(ethyl.常用英文名, 'Ethyl acetate')
-  assert.equal(ethyl.主要官能团, 'carboxylic acid derivative；carboxylic acid ester')
+  assert.equal(ethyl.主要官能团, proxyDown ? 'NA' : 'carboxylic acid derivative；carboxylic acid ester')
   assert.equal(ethyl.化合物分类, '酯类')
-  assert.equal(ethyl.FEMA编号, '2414')
-  assert.equal(ethyl['FlavorDB2 CID'], '8857')
+  assert.equal(ethyl.FEMA编号, proxyDown ? 'NA' : '2414')
+  assert.equal(ethyl['FlavorDB2 CID'], proxyDown ? 'NA' : '8857')
   assert.notEqual(ethyl['水中觉察阈值（μg/L）'], 'NA')
   assert.equal(ordinaryLoads, 2) // identity names once, thresholds once
   assert.equal(bookLoads, 1)
   assert.equal(compoundCalls, 0)
+  if (proxyDown) {
+    const audit = stage4.compoundAudit.find(row => row.CAS === '141-78-6')
+    assert.equal(audit['结构来源'], 'PubChem（直连）')
+    assert.match(audit['失败原因'], /HTTP_404/)
+    assert.ok(stage4.issues.some(issue => issue.code === 'COMPOUND_ENRICHMENT_INCOMPLETE'))
+  }
   const XLSX = await import(pathToFileURL(path.join(root, 'frontend/node_modules/xlsx/xlsx.mjs')).href)
   for (const prefix of ['05_', '06_']) {
     const file = Object.keys(zip.files).find(name => name.startsWith(prefix) && /Mean浓度.*\.xlsx$/.test(name))
@@ -90,7 +112,7 @@ try {
     assert.equal(row?.常用英文名, 'Ethyl acetate')
     assert.equal(row?.化合物分类, '酯类')
   }
-  console.log(JSON.stringify({ mode: live ? 'live public API' : 'API fixtures', productionWorker: worker, status: 'PASS', ordinaryLoads, bookLoads, ethyl }, null, 2))
+  console.log(JSON.stringify({ mode: live ? 'live public API' : proxyDown ? 'proxy down, PubChem fixtures' : 'API fixtures', productionWorker: worker, status: 'PASS', ordinaryLoads, bookLoads, ethyl }, null, 2))
 } finally {
   await browser?.close()
   await new Promise(resolve => server.close(resolve))
