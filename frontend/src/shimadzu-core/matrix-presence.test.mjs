@@ -33,7 +33,18 @@ test('matrix export keeps local detections and zero, pairs the Mean rows, and fi
     } }),
   };
   const original = structuredClone(stage5Data);
-  const result = splitV2Matrices({ stage5Data });
+  const metadataColumns = ['Mol.Form', 'Mol.Weight', 'Proc.To', 'Ret. Index', 'Retention Index'];
+  const stage4Table = {
+    columns: ['CAS #', 'Name', ...metadataColumns],
+    rows: rows.map(row => ({
+      'CAS #': row['CAS #'], Name: row.Name,
+      ...(row['CAS #'] === '141-78-6' ? {
+        Name: 'Ethyl acetate', 'Mol.Form': 'C4H8O2', 'Mol.Weight': 88.11, 'Proc.To': 6.93,
+        'Ret. Index': 926, 'Retention Index': 887,
+      } : {}),
+    })).reverse(),
+  };
+  const result = splitV2Matrices({ stage5Data, stage4Table });
   const [a, b, c] = result.matrices;
   const ids = table => table.rows.map(row => row['CAS #']);
   assert.deepEqual(ids(a.beforeTriplicate), ['64-19-7', '67-56-1', '71-43-2', '67-64-1']);
@@ -46,8 +57,14 @@ test('matrix export keeps local detections and zero, pairs the Mean rows, and fi
   assert.deepEqual(ids(a.afterMean), ['64-19-7', '67-56-1', '71-43-2']);
   assert.deepEqual(ids(b.beforeTriplicate), ['141-78-6']);
   assert.deepEqual(ids(b.afterMean), ['141-78-6']);
+  for (const table of [b.beforeTriplicate, b.beforeMean, b.afterTriplicate, b.afterMean]) {
+    assert.deepEqual(table.columns.slice(0, 7), ['CAS #', 'Name', ...metadataColumns]);
+    assert.deepEqual(['Name', ...metadataColumns].map(column => table.rows[0][column]),
+      ['Ethyl acetate', 'C4H8O2', 88.11, 6.93, 926, 887]);
+  }
+  assert.equal(a.beforeMean.rows[0]['Mol.Form'], na);
   assert.deepEqual(c.beforeTriplicate, {
-    columns: ['CAS #', 'Name', '化合物分类', 'C_1（μg/mL）', 'C_2（μg/mL）', 'C_3（μg/mL）'],
+    columns: ['CAS #', 'Name', ...metadataColumns, '化合物分类', 'C_1（μg/mL）', 'C_2（μg/mL）', 'C_3（μg/mL）'],
     rows: [],
   });
   assert.deepEqual(ids(c.afterMean), []);

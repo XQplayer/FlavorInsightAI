@@ -1,6 +1,6 @@
 {
     "schemaVersion":  "shimadzu-browser-core-2",
-    "localRevision": "Solid mass basis with liquid baseline retained; Stage 6 matrix exports retain CAS rows with local replicate concentrations; local copies below differ from their upstream snapshots",
+    "localRevision": "Solid mass basis with liquid baseline retained; Stage 6 matrix exports retain CAS rows with local replicate concentrations and Stage 4 peak metadata; local copies below differ from their upstream snapshots",
     "files":  [
                   {
                       "name":  "normalize.mjs",
@@ -68,7 +68,7 @@
                       "source":  "frontend/src/shimadzu-core/v2-matrix-split-stage.mjs",
                       "upstreamSha256": "86460564483e998316bda246265f7fd9ca98d7d07ecc1fb69f070c92fa22bbf5",
                       "hashNormalization": "utf8-lf",
-                      "sha256":  "206ef6cbc6af8e0eb89da0ea9a37d524f3e6e8a4d139ba2464cda60a147fcf40"
+                      "sha256":  "15c5cdae02b2e95adc2a2ad387c7ae5de57b4651755d512849f013f941e8b0ec"
                   },
                   {
                       "name": "v2-concentration-units.mjs",

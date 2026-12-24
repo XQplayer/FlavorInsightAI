@@ -1,6 +1,6 @@
 import { taskIdentity, taskLabel, taskArchiveFileName } from '../../lib/taskIdentity.mjs'
 import { createTaskRun, persistTaskRun } from '../../lib/shimadzuTaskLifecycle.mjs'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useGSAP } from '@gsap/react'
 import gsap from 'gsap'
 import {
@@ -30,6 +30,7 @@ import {
   Moon,
 } from 'lucide-react'
 import { createShimadzuApi } from '../../lib/shimadzuApi'
+import { checkShimadzuProxyHealth } from '../../lib/shimadzuDataRequest.js'
 import { assertWorkbookFile, browserEnginePresentation } from '../../lib/shimadzuBrowserContract'
 import { createShimadzuWorkerClient } from '../../lib/shimadzuWorkerClient'
 import { createShimadzuCloud } from '../../lib/shimadzuCloud'
@@ -406,7 +407,7 @@ function PreflightPanel({ rawFile, samplesFile, fileReadiness, cvReadiness, engi
     ] },
     { title: textFor(language, '运行环境', 'Runtime'), checks: [
       { label: textFor(language, '浏览器 Worker', 'Browser Worker'), status: engine.state === 'ready' ? 'PASS' : 'FAIL', detail: engine.title },
-      { label: textFor(language, '本地联网代理（按需）', 'Local network proxy (on demand)'), status: proxyState.status, detail: proxyState.message, optional: proxyState.status === 'pending' },
+      { label: textFor(language, '数据代理 /health', 'Data proxy /health'), status: proxyState.status, detail: proxyState.message, isProxy: true },
     ] },
     { title: textFor(language, '参数检查', 'Parameters'), checks: [
       { label: textFor(language, 'CV 数值与功能依赖', 'CV value and feature dependencies'), status: cvReadiness.valid ? 'PASS' : 'FAIL', detail: cvReadiness.message },
@@ -414,8 +415,8 @@ function PreflightPanel({ rawFile, samplesFile, fileReadiness, cvReadiness, engi
     ] },
   ]
   return <section className="processing-preflight" aria-labelledby="preflight-title">
-    <div className="processing-workspace-heading"><div><span>03</span><h2 id="preflight-title">{textFor(language, '运行前预检', 'Preflight checks')}</h2></div><button type="button" onClick={onRecheck}>{textFor(language, '重新检查', 'Recheck')}</button></div>
-    <div className="processing-preflight-groups">{groups.map(group => <section key={group.title} className="processing-preflight-group"><h3>{group.title}</h3><ul>{group.checks.map(check => <li key={check.label} className={`state-${check.status}`}><StageMark status={check.status} /><div><strong>{check.label}</strong><small>{check.detail}</small></div><span>{check.optional ? textFor(language, '按需检查', 'On demand') : statusLabel(check.status, language)}</span></li>)}</ul></section>)}</div>
+    <div className="processing-workspace-heading"><div><span>03</span><h2 id="preflight-title">{textFor(language, '运行前预检', 'Preflight checks')}</h2></div><button type="button" onClick={onRecheck} disabled={submitting || proxyState.status === 'running'} aria-controls="shimadzu-proxy-status">{textFor(language, '刷新代理状态', 'Refresh proxy status')}</button></div>
+    <div className="processing-preflight-groups">{groups.map(group => <section key={group.title} className="processing-preflight-group"><h3>{group.title}</h3><ul>{group.checks.map(check => <li key={check.label} className={`state-${check.status}`}><StageMark status={check.status} /><div><strong>{check.label}</strong><small id={check.isProxy ? 'shimadzu-proxy-status' : undefined} role={check.isProxy ? 'status' : undefined}>{check.detail}</small></div><span>{statusLabel(check.status, language)}</span></li>)}</ul></section>)}</div>
     <div className="processing-preflight-footer"><button className="shimadzu-run-button" type="submit" disabled={!canStart} aria-busy={submitting}>{submitting ? <Loader2 className="spin" /> : <Play />}{textFor(language, '开始分析', 'Start analysis')}</button>{!canStart && <p role="status" aria-live="polite">{submitting ? startFeedback.message : !rawFile || !samplesFile ? textFor(language, '请先上传两份 Excel 文件', 'Upload both Excel files first') : startFeedback.message}</p>}</div>
   </section>
 }
@@ -554,7 +555,15 @@ export default function ShimadzuAnalysisPage({ embedded = false, language = 'zh'
   ], [cloudHistory, localHistory])
   const [cloudLoading, setCloudLoading] = useState(analyticsEnabled)
   const [cloudError, setCloudError] = useState('')
-  const [proxyState, setProxyState] = useState({ status: 'pending', message: textFor(language, '尚未检查；联网补充时按需连接。', 'Not checked; connected when enrichment needs it.') })
+  const [proxyStatus, setProxyStatus] = useState('pending')
+  const proxyCheckRef = useRef(null)
+  const proxyMessage = {
+    pending: textFor(language, '尚未检查数据代理。', 'The data proxy has not been checked.'),
+    running: textFor(language, '正在检查数据代理；服务唤醒可能需要约一分钟。', 'Checking the data proxy. A sleeping service may need about a minute.'),
+    PASS: textFor(language, '代理正常：/health 已确认。', 'Proxy healthy: /health confirmed.'),
+    FAIL: textFor(language, '代理检查未通过。请检查服务或网络，再刷新代理状态。', 'Proxy check failed. Check the service or network, then refresh proxy status.'),
+  }[proxyStatus]
+  const proxyState = { status: proxyStatus, message: proxyMessage }
   const [activeTaskId, setActiveTaskId] = useState('')
   const [recoveryChecked, setRecoveryChecked] = useState(false)
   const [recoveryNotice, setRecoveryNotice] = useState('')
@@ -563,17 +572,31 @@ export default function ShimadzuAnalysisPage({ embedded = false, language = 'zh'
     if (onNavigate) onNavigate?.('home')
     else onHome?.()
   }
-  const recheckPreflight = async () => {
-    setProxyState({ status: 'pending', message: textFor(language, '正在检查本地代理连接。', 'Checking the local proxy connection.') })
+  const recheckPreflight = useCallback(async () => {
+    proxyCheckRef.current?.abort()
+    const controller = new AbortController()
+    proxyCheckRef.current = controller
+    setProxyStatus('running')
     try {
-      const response = await fetch(`${API_BASE}/health`, { signal: AbortSignal.timeout(4000) })
-      setProxyState(response.ok
-        ? { status: 'PASS', message: textFor(language, '本地代理可连接；联网补充仍由实际任务按需执行。', 'The local proxy is reachable; task enrichment still runs on demand.') }
-        : { status: 'FAIL', message: textFor(language, '本地代理未正常响应；检查服务后重新检查。', 'The local proxy did not respond normally; inspect the service and recheck.') })
+      await checkShimadzuProxyHealth({ signal: controller.signal })
+      if (controller.signal.aborted) return false
+      setProxyStatus('PASS')
+      return true
     } catch {
-      setProxyState({ status: 'FAIL', message: textFor(language, '无法连接本地代理；检查服务地址或网络。', 'Cannot reach the local proxy; check the service address or network.') })
+      if (!controller.signal.aborted) setProxyStatus('FAIL')
+      return false
+    } finally {
+      if (proxyCheckRef.current === controller) proxyCheckRef.current = null
     }
-  }
+  }, [])
+
+  useEffect(() => {
+    const timer = processingView === 'new' ? setTimeout(recheckPreflight, 0) : null
+    return () => {
+      if (timer !== null) clearTimeout(timer)
+      proxyCheckRef.current?.abort()
+    }
+  }, [processingView, recheckPreflight])
 
   useEffect(() => {
     try {
@@ -740,14 +763,15 @@ export default function ShimadzuAnalysisPage({ embedded = false, language = 'zh'
     if (alert) gsap.fromTo(alert, { autoAlpha: .5 }, { autoAlpha: 1, duration: .2, clearProps: 'opacity,visibility' })
   }, { scope: pageRef, dependencies: [error, reducedMotion], revertOnUpdate: true })
   const startFeedback = useMemo(() => {
-    if (submitting) return { buttonLabel: textFor(language, '正在建立任务', 'Creating task'), message: textFor(language, '正在读取文件并建立分析任务。', 'Reading files and creating the analysis task.') }
+    if (submitting) return { buttonLabel: textFor(language, '正在建立任务', 'Creating task'), message: proxyStatus === 'running' ? proxyMessage : textFor(language, '正在读取文件并建立分析任务。', 'Reading files and creating the analysis task.') }
     if (!fileReadiness.ready) return fileReadiness
+    if (proxyStatus !== 'PASS') return { message: proxyMessage }
     if (!canAnalyze && !authNeeded) return { buttonLabel: textFor(language, '等待账号审批后开始', 'Await account approval'), message: textFor(language, '文件已准备，可以开始分析。当前账号还需通过管理员审批。', 'Files are ready. The account still requires administrator approval before analysis can start.') }
     if (authNeeded) return { buttonLabel: textFor(language, '登录后开始', 'Sign in to start'), message: textFor(language, '文件和参数已准备；点击开始分析后登录，返回时需要重新选择文件。', 'Files and parameters are ready; sign in after clicking Start. Select files again on return.') }
     if (!cvReadiness.valid) return cvReadiness
     return { ...fileReadiness, message: `${fileReadiness.message} ${cvReadiness.message}` }
-  }, [authNeeded, canAnalyze, cvReadiness, fileReadiness, language, submitting])
-  const canStart = fileReadiness.ready && cvReadiness.valid && (authNeeded || canAnalyze) && !submitting
+  }, [authNeeded, canAnalyze, cvReadiness, fileReadiness, language, proxyMessage, proxyStatus, submitting])
+  const canStart = proxyStatus === 'PASS' && fileReadiness.ready && cvReadiness.valid && (authNeeded || canAnalyze) && !submitting
   const interruptedJobIds = useMemo(() => {
     if (!recoveryChecked) return new Set()
     return new Set(history
@@ -935,6 +959,10 @@ export default function ShimadzuAnalysisPage({ embedded = false, language = 'zh'
       assertWorkbookFile(rawFile)
       assertWorkbookFile(samplesFile)
       if (cloud.configured && (!session?.user || profile?.approval_status !== 'approved')) throw Object.assign(new Error(textFor(language, '当前账号尚未通过管理员审批。', 'This account has not been approved by an administrator.')), { code: 'ACCOUNT_NOT_APPROVED' })
+      if (!(await recheckPreflight())) {
+        setSubmitting(false)
+        return
+      }
       const [rawBytes, sampleBytes] = await Promise.all([rawFile.arrayBuffer(), samplesFile.arrayBuffer()])
       const taskEnableCvScreening = enableCvScreening
       const taskCvThreshold = cvReadiness.threshold ?? 30
@@ -1062,6 +1090,7 @@ export default function ShimadzuAnalysisPage({ embedded = false, language = 'zh'
     try {
       const parent = await taskStore.load(taskScopeRef.current)
       if (!parent) throw new Error(textFor(language, '本地恢复数据已不存在，请重新选择两个输入文件。', 'Local recovery data is no longer available. Select both input files again.'))
+      if (!(await recheckPreflight())) throw new Error(textFor(language, '代理检查未通过，未创建重跑任务。请确认数据代理正常后重试。', 'Proxy check failed; no rerun was created. Check the data proxy and try again.'))
       const task = createTaskRun({}, { parent })
       await persistTaskRun(task, { store: taskStore, cloud, parent })
       if (partialResultUrlRef.current) { URL.revokeObjectURL(partialResultUrlRef.current); partialResultUrlRef.current = '' }
