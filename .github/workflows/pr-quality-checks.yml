@@ -27,6 +27,8 @@ jobs:
         run: python3 -m unittest scripts.tests.test_ai_gateway scripts.tests.test_ai_tools scripts.tests.test_ai_pca_gateway scripts.tests.test_ai_only_server -v
       - name: Release metadata and archive safety contracts
         run: python3 -m unittest scripts.tests.test_deployment_metadata scripts.tests.test_release_rebaseline -v
+      - name: Read-only RI dataset integrity contracts
+        run: python3 -m unittest scripts.tests.test_ri_search_dataset -v
 
   verify:
     name: Tests, lint, and build

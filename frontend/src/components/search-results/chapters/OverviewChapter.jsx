@@ -1,3 +1,5 @@
+import RetentionIndexEvidence from '../RetentionIndexEvidence.jsx';
+
 const STATUS_EXPLANATIONS = {
   ready: { zh: '已载入可核验记录', en: 'Verifiable records loaded' },
   partial: { zh: '部分记录可用，部分来源受限', en: 'Some records loaded; at least one source is limited' },
@@ -7,7 +9,7 @@ const STATUS_EXPLANATIONS = {
   not_requested: { zh: '本次未请求该来源', en: 'Source was not requested' },
 };
 
-export default function OverviewChapter({ identity, chapters = [], sourceStates = {}, isEnglish = false }) {
+export default function OverviewChapter({ identity, chapters = [], sourceStates = {}, riProfile, isEnglish = false }) {
   const covered = chapters.filter(chapter => chapter.id !== 'overview' && chapter.count > 0);
 
   return (
@@ -25,6 +27,8 @@ export default function OverviewChapter({ identity, chapters = [], sourceStates 
           </div>
         </dl>
       </section>
+
+      <RetentionIndexEvidence profile={riProfile} isEnglish={isEnglish} />
 
       <section className="overview-chapter__section" aria-labelledby="overview-coverage-heading">
         <h4 id="overview-coverage-heading">{isEnglish ? 'Chapter coverage' : '章节覆盖'}</h4>

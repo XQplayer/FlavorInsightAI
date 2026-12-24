@@ -1,0 +1,3 @@
+# Opaque gzip numerical RI payloads are immutable bytes, not native libraries.
+# Disable newline conversion and external filters before SHA-256 verification.
+/frontend/public/data/retention-index/**/*.json.gz.bin binary -filter

@@ -65,6 +65,8 @@ export default function SearchResultsWorkbench({
   citationText = '',
   onExportCompact,
   onExportDetailed,
+  riProfiles = {},
+  exportBusy = false,
   includeFlavorDescriptions = true,
   exportEnabledSourceKeys = [],
   isEnglish = false,
@@ -335,7 +337,7 @@ export default function SearchResultsWorkbench({
     };
     const renderStandardContent = () => {
       if (activeChapter.id === 'overview') {
-        return <OverviewChapter identity={dossier.identity} chapters={chapters} sourceStates={dossier.sourceStates} isEnglish={isEnglish} />;
+        return <OverviewChapter identity={dossier.identity} chapters={chapters} sourceStates={dossier.sourceStates} riProfile={riProfiles[dossier.identity.cas]} isEnglish={isEnglish} />;
       }
       if (activeChapter.id === 'sensory') {
         return <SensorySourcesChapter records={records} filters={chapterFilters.sensory} onFiltersChange={next => updateChapterFilters('sensory', next)} isEnglish={isEnglish} />;
@@ -345,6 +347,7 @@ export default function SearchResultsWorkbench({
       }
       if (activeChapter.id === 'citation') {
         return (
+          <fieldset disabled={exportBusy} style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }} aria-label={isEnglish ? 'Citation and CSV export' : '引用与 CSV 导出'} aria-busy={exportBusy}>
           <CitationExportChapter
             citationExampleText={citationText}
             records={records}
@@ -354,6 +357,7 @@ export default function SearchResultsWorkbench({
             exportEnabledSourceKeys={exportEnabledSourceKeys}
             isEnglish={isEnglish}
           />
+          </fieldset>
         );
       }
       return <p className="chapter-panel__empty">{isEnglish ? 'Chapter unavailable.' : '章节不可用。'}</p>;

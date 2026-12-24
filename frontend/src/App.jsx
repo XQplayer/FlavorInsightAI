@@ -30,6 +30,7 @@ import { casQuery } from './analysis/casLink.mjs';
 import { CLASSIFICATION_EXPORT_COLUMNS, classificationExportValues } from './lib/csvClassificationExport';
 import { formatSentenceCaseEnglishName } from './lib/compoundNameFormat';
 import { loadResultView, saveResultView } from './resultViewPreference';
+import { loadRiRecords, formatPolarRiSummary, RI_EXPORT_HEADERS, buildRiExportValues, buildRiDetailsCsv } from './lib/retentionIndex.js';
 import {
   buildCsvExportContract,
   buildEntityExportSourceStatuses,
@@ -127,6 +128,38 @@ const groupFlavorDescriptors = (fema, flavordb) => {
   ].filter(group => group.descriptors.length > 0);
 };
 
+// Keep RI evidence separate from threshold rows and from the PubChem/FEMA request caps.
+async function loadRiProfilesForCas(cases, { signal, loadProfile = loadRiRecords, onProfile = () => {} } = {}) {
+  signal?.throwIfAborted();
+  const uniqueCas = [...new Set(cases.map(cas => String(cas || '').trim()).filter(Boolean))];
+  const profiles = new Array(uniqueCas.length);
+  let next = 0;
+  const worker = async () => {
+    while (next < uniqueCas.length) {
+      signal?.throwIfAborted();
+      const index = next++;
+      const cas = uniqueCas[index];
+      let profile;
+      try {
+        profile = await loadProfile(cas, { signal });
+        if (profile?.cas !== cas || !Array.isArray(profile.records)
+          || !['ready', 'no_data'].includes(profile.status)
+          || profile.records.some(record => record.cas !== cas)) {
+          throw new Error('RI_IDENTITY_OR_PROFILE_MISMATCH');
+        }
+      } catch (error) {
+        if (signal?.aborted) throw error;
+        profile = { cas, status: 'failed', records: [], datasetVersion: '', error: error?.message || 'RI_LOAD_FAILED' };
+      }
+      signal?.throwIfAborted();
+      profiles[index] = profile;
+      onProfile(profile);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(4, uniqueCas.length) }, worker));
+  return profiles;
+}
+
 const MatchModeControl = ({ exactMatch, onChange, isEnglish, compact = false }) => (
   <div className={`match-mode-control${compact ? ' compact' : ''}`} role="group" aria-label={isEnglish ? 'Matching method' : '匹配方式'}>
     <button type="button" className={exactMatch ? 'active' : ''} aria-pressed={exactMatch} onClick={() => onChange(true)}>
@@ -174,6 +207,9 @@ export default function App({
   const compoundRequestGenerationRef = useRef({});
   const coreLoadRequestRef = useRef(null);
   const bookLoadRequestRef = useRef(null);
+  const riProfilesRef = useRef({});
+  const riScopeRef = useRef(null);
+  const riExportRef = useRef(null);
 
   // Use deferred values for smooth typing
   const deferredSingleQuery = useDeferredValue(singleQuery);
@@ -197,6 +233,8 @@ export default function App({
   const [bookLoadNonce, setBookLoadNonce] = useState(0);
   const [femaProfiles, setFemaProfiles] = useState({});
   const [compoundProfiles, setCompoundProfiles] = useState({});
+  const [riProfiles, setRiProfiles] = useState({});
+  const [riExportState, setRiExportState] = useState({ scopeKey: '', status: 'idle', error: '', notice: '' });
   const [selectedWorkbenchCandidate, setSelectedWorkbenchCandidate] = useState({
     scopeKey: '',
     entityKey: null,
@@ -680,6 +718,58 @@ FlavorDB2. (${accessYear}). Flavor molecule and food entity database. Retrieved 
     && workbenchCandidateCas.includes(selectedWorkbenchCandidate.cas)
     ? selectedWorkbenchCandidate.cas
     : null;
+  // Include the immediate input as well as deferred results, so typing invalidates old downloads promptly.
+  const riSearchScopeKey = `${workbenchSelectionScopeKey}:${buildCandidateScopeKey({
+    query: searchMode === 'single' ? singleQuery : bulkQuery,
+    mode: searchMode,
+    exactMatch,
+  })}`;
+  const riQueryPending = searchMode === 'single' ? singleQuery !== deferredSingleQuery : bulkQuery !== deferredBulkQuery;
+  const riExportBusy = riExportState.scopeKey === riSearchScopeKey && riExportState.status === 'running';
+  const riExportError = riExportState.scopeKey === riSearchScopeKey ? riExportState.error : '';
+  const riExportNotice = riExportState.scopeKey === riSearchScopeKey ? riExportState.notice : '';
+  const publishRiProfile = useCallback((scope, profile) => {
+    if (!scope || scope.controller.signal.aborted || riScopeRef.current !== scope) return;
+    riProfilesRef.current = { ...riProfilesRef.current, [profile.cas]: profile };
+    setRiProfiles(current => ({ ...current, [profile.cas]: profile }));
+  }, []);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    const scope = { key: riSearchScopeKey, controller };
+    riScopeRef.current = scope;
+    riExportRef.current?.controller.abort();
+    riExportRef.current = null;
+    // Deferred startup makes StrictMode cleanup harmless without leaving a poisoned loading cache.
+    void Promise.resolve().then(async () => {
+      if (controller.signal.aborted || riScopeRef.current !== scope) return;
+      const pending = workbenchCandidateCas.filter(cas => !['ready', 'no_data'].includes(riProfilesRef.current[cas]?.status));
+      if (!pending.length) return;
+      const loadingProfiles = Object.fromEntries(pending.map(cas => [cas, { cas, status: 'loading', records: [] }]));
+      riProfilesRef.current = { ...riProfilesRef.current, ...loadingProfiles };
+      setRiProfiles(current => ({ ...current, ...loadingProfiles }));
+      await loadRiProfilesForCas(pending, {
+        signal: controller.signal,
+        onProfile: profile => publishRiProfile(scope, profile),
+      });
+    }).catch(error => {
+      if (controller.signal.aborted || riScopeRef.current !== scope) return;
+      workbenchCandidateCas.forEach(cas => {
+        if (riProfilesRef.current[cas]?.status === 'loading') {
+          publishRiProfile(scope, { cas, status: 'failed', records: [], error: error?.message || 'RI_LOAD_FAILED' });
+        }
+      });
+    });
+    return () => {
+      controller.abort();
+      if (riScopeRef.current === scope) riScopeRef.current = null;
+      if (riExportRef.current?.scope === scope) {
+        riExportRef.current.controller.abort();
+        riExportRef.current = null;
+      }
+    };
+  }, [riSearchScopeKey, workbenchCandidateCas, publishRiProfile]);
+
   const femaRequestCas = useMemo(() => selectProfileRequestCas({
     matchedResults: queryMatchedResults,
     searchMode,
@@ -1320,7 +1410,37 @@ FlavorDB2. (${accessYear}). Flavor molecule and food entity database. Retrieved 
 
   const formatDisplayCommonEnglishName = (value) => formatSentenceCaseEnglishName((value || '').toString().replace(/\([^)]*\)/g, '').trim());
 
-  const exportCSV = async (exportMode) => {
+  const runRiExport = async (prepare) => {
+    const scope = riScopeRef.current;
+    if (!scope || scope.key !== riSearchScopeKey || riQueryPending) return;
+    riExportRef.current?.controller.abort();
+    const controller = new AbortController();
+    const operation = { scope, controller };
+    riExportRef.current = operation;
+    const isCurrent = () => riExportRef.current === operation && riScopeRef.current === scope && !controller.signal.aborted;
+    setRiExportState({ scopeKey: scope.key, status: 'running', error: '', notice: '' });
+    try {
+      const profiles = await prepare({ signal: controller.signal, isCurrent });
+      if (!isCurrent()) return;
+      setRiExportState({
+        scopeKey: scope.key, status: 'idle', error: '',
+        notice: profiles?.some(profile => profile.status === 'failed')
+          ? (isEnglish ? 'Some RI sources failed. The CSV keeps their explicit failed status; missing values are not zero.' : '部分 RI 来源加载失败；CSV 已明确标记失败状态，缺失值不作 0。')
+          : '',
+      });
+    } catch (error) {
+      if (!isCurrent()) return;
+      setRiExportState({
+        scopeKey: scope.key, status: 'failed', notice: '',
+        error: `${isEnglish ? 'Export failed: ' : '导出失败：'}${error?.message || 'EXPORT_FAILED'}`,
+      });
+    } finally {
+      controller.abort();
+      if (riExportRef.current === operation) riExportRef.current = null;
+    }
+  };
+
+  const exportCSV = (exportMode) => runRiExport(async ({ signal, isCurrent }) => {
     const exportContract = buildCsvExportContract({
       resultView,
       queryMatchedResults,
@@ -1345,7 +1465,15 @@ FlavorDB2. (${accessYear}). Flavor molecule and food entity database. Retrieved 
         return mediumDelta || a.index - b.index;
       })
       .map(({ item }) => item);
-    const classifications = await casClassificationService.classifyCasValues(exportOrderedResults.map(item => item.cas));
+    const [classifications, riExportProfiles] = await Promise.all([
+      casClassificationService.classifyCasValues(exportOrderedResults.map(item => item.cas)),
+      loadRiProfilesForCas(exportOrderedResults.map(item => item.cas), {
+        signal,
+        onProfile: profile => { if (isCurrent()) publishRiProfile(riScopeRef.current, profile); },
+      }),
+    ]);
+    if (!isCurrent()) return;
+    const riExportProfilesByCas = Object.fromEntries(riExportProfiles.map(profile => [profile.cas, profile]));
     const getBookMatchesForItem = (item, fema, commonName) => {
       if (!exportContract.includeBookResults || !bookIndex.length) return [];
       return searchBookIndex({
@@ -1395,7 +1523,8 @@ FlavorDB2. (${accessYear}). Flavor molecule and food entity database. Retrieved 
       '阈值单位',
       ...(exportContract.includeFlavorDescriptions ? ['FEMA编号', 'FEMA风味描述', 'FEMA链接'] : []),
       ...(exportContract.includeBookResults ? ['书籍来源', '书籍页码片段', '书籍分类', '书籍命中文本'] : []),
-      '来源状态'
+      '来源状态',
+      ...RI_EXPORT_HEADERS,
     ];
     const rows = [headers.join(',')];
     const formatCommonEnglishName = (value) => {
@@ -1406,6 +1535,10 @@ FlavorDB2. (${accessYear}). Flavor molecule and food entity database. Retrieved 
     };
 
     const csvCell = (value) => `"${(value ?? '').toString().replace(/"/g, '""')}"`;
+    const csvRiCell = value => {
+      const cell = String(value ?? '');
+      return csvCell(/^[\s\p{Cc}]*[=+\-@]/u.test(cell) || /^[\t\r\n]/u.test(cell) ? `'${cell}` : cell);
+    };
     const csvCasCell = (value) => {
       const cas = (value || '').toString().trim();
       return /^\d{2,7}-\d{2}-\d$/.test(cas)
@@ -1414,6 +1547,7 @@ FlavorDB2. (${accessYear}). Flavor molecule and food entity database. Retrieved 
     };
     const getThresholdUnit = medium => medium === '空气' ? 'mg/m3' : 'mg/kg';
     const downloadCsv = (csvRows, mode) => {
+      if (!isCurrent()) return;
       const csvContent = "\uFEFF" + csvRows.join('\n');
       const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
       const url = URL.createObjectURL(blob);
@@ -1451,7 +1585,8 @@ FlavorDB2. (${accessYear}). Flavor molecule and food entity database. Retrieved 
           `${medium}-阈值数值`,
           `${medium}-阈值单位`
         ]),
-        '来源状态'
+        '来源状态',
+        ...RI_EXPORT_HEADERS,
       ];
       const compactRows = [compactHeaders.map(csvCell).join(',')];
       const compounds = new Map();
@@ -1491,12 +1626,13 @@ FlavorDB2. (${accessYear}). Flavor molecule and food entity database. Retrieved 
           csvCell(pubchem.molecular_formula),
           csvCell(splitDescriptorValues(fema.flavor_profile).join('; ')),
           ...thresholdCells,
-          csvCell(exportSourceStatuses(item, entityBookResults))
+          csvCell(exportSourceStatuses(item, entityBookResults)),
+          ...buildRiExportValues(riExportProfilesByCas[item.cas], isEnglish).map(csvRiCell),
         ].join(','));
       });
 
       downloadCsv(compactRows, exportMode);
-      return;
+      return riExportProfiles;
     }
 
     const classifyBookHit = (text) => {
@@ -1573,19 +1709,47 @@ FlavorDB2. (${accessYear}). Flavor molecule and food entity database. Retrieved 
           csvCell([...new Set(bookMatches.map(hit => classifyBookHit(hit.text)))].join('; ')),
           csvCell(bookMatches.map(hit => `[第 ${hit.page} 页 / 片段 ${hit.chunk}] ${hit.text}`).join('\n\n'))
         ] : []),
-        csvCell(exportSourceStatuses(item, bookMatches))
+        csvCell(exportSourceStatuses(item, bookMatches)),
+        ...buildRiExportValues(riExportProfilesByCas[item.cas], isEnglish).map(csvRiCell),
         ].join(','));
       });
     });
 
     downloadCsv(rows, 'detailed');
-  };
+    return riExportProfiles;
+  });
+
+  const exportRiDetails = () => runRiExport(async ({ signal, isCurrent }) => {
+    const profiles = await loadRiProfilesForCas(queryMatchedResults.map(item => item.cas), {
+      signal,
+      onProfile: profile => { if (isCurrent()) publishRiProfile(riScopeRef.current, profile); },
+    });
+    if (!isCurrent()) return;
+    const csvContent = buildRiDetailsCsv(profiles);
+    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `retention_index_all_matched_${new Date().toISOString().slice(0, 10)}.csv`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(url);
+    setExportMenuOpen(false);
+    return profiles;
+  });
 
   const summaryEntity = queryMatchedResults[0] || {};
   const summaryIntegrated = integratedCompoundResults.find(({ item }) => item.cas === summaryEntity.cas) || integratedCompoundResults[0] || {};
   const summaryPubChem = summaryIntegrated.profile?.pubchem || {};
   const summaryFema = summaryIntegrated.fema || {};
   const summaryFlavorDb = summaryIntegrated.profile?.flavordb || {};
+  const summaryRiProfile = riProfiles[summaryEntity.cas];
+  const summaryPolarRi = ['ready', 'no_data'].includes(summaryRiProfile?.status)
+    ? formatPolarRiSummary(summaryRiProfile.records, isEnglish)
+    : summaryRiProfile?.status === 'failed'
+      ? (isEnglish ? 'RI source failed' : 'RI 来源加载失败')
+      : (isEnglish ? 'Loading RI evidence…' : '正在载入 RI 证据…');
   const SearchContentRoot = embedded ? 'div' : 'main';
 
   return (
@@ -1849,6 +2013,7 @@ FlavorDB2. (${accessYear}). Flavor molecule and food entity database. Retrieved 
                   className="result-export-button"
                   aria-haspopup="menu"
                   aria-expanded={exportMenuOpen}
+                  disabled={riExportBusy || riQueryPending}
                 >
                   <FileSpreadsheet className="w-4 h-4" />
                   {ui.exportCsv}
@@ -1856,11 +2021,11 @@ FlavorDB2. (${accessYear}). Flavor molecule and food entity database. Retrieved 
                 </button>
                 {exportMenuOpen && (
                   <div className="export-menu-popover" role="menu">
-                    <button type="button" role="menuitem" onClick={() => exportCSV('compact')}>
+                    <button type="button" role="menuitem" disabled={riExportBusy || riQueryPending} onClick={() => exportCSV('compact')}>
                       <span>{isEnglish ? 'Compact CSV' : '精简版'}</span>
                       <small>{isEnglish ? 'One row per compound' : '每种化合物一行，介质横向展示'}</small>
                     </button>
-                    <button type="button" role="menuitem" onClick={() => exportCSV('detailed')}>
+                    <button type="button" role="menuitem" disabled={riExportBusy || riQueryPending} onClick={() => exportCSV('detailed')}>
                       <span>{isEnglish ? 'Detailed CSV' : '详细版'}</span>
                       <small>{isEnglish ? 'All selected threshold records' : '导出全部已选阈值记录'}</small>
                     </button>
@@ -1869,6 +2034,20 @@ FlavorDB2. (${accessYear}). Flavor molecule and food entity database. Retrieved 
               </div>
             )}
           </div>
+          {queryMatchedResults.length > 0 && (
+            <div className="mb-4">
+              <button type="button" className="result-export-button" disabled={riExportBusy || riQueryPending || !workbenchCandidateCas.length} onClick={exportRiDetails}>
+                <Download className="w-4 h-4" aria-hidden="true" />
+                {isEnglish ? 'Export RI details CSV (all matched compounds)' : '导出RI明细CSV（全部检索化合物）'}
+              </button>
+            </div>
+          )}
+
+          {(riExportBusy || riExportError || riExportNotice) && (
+            <p className="search-export-status" role={riExportError ? 'alert' : 'status'} aria-live="polite">
+              {riExportBusy ? (isEnglish ? 'Preparing CSV and loading RI evidence for every exported compound…' : '正在为全部导出化合物加载 RI 证据并准备 CSV…') : riExportError || riExportNotice}
+            </p>
+          )}
 
           <div>
             {searchMode === 'single' ? (
@@ -2023,6 +2202,8 @@ FlavorDB2. (${accessYear}). Flavor molecule and food entity database. Retrieved 
             citationText={citationExampleText}
             onExportCompact={() => exportCSV('compact')}
             onExportDetailed={() => exportCSV('detailed')}
+            riProfiles={riProfiles}
+            exportBusy={riExportBusy || riQueryPending}
             includeFlavorDescriptions={includeFlavorDescriptions}
             exportEnabledSourceKeys={[
               'local_thresholds',
@@ -2071,6 +2252,7 @@ FlavorDB2. (${accessYear}). Flavor molecule and food entity database. Retrieved 
                     ['中文名', summaryEntity.chinese_name],
                     ['英文名', formatSentenceCaseEnglishName(summaryEntity.english_name || summaryEntity.common_english_name)],
                     ['分子式', summaryPubChem.molecular_formula],
+                    [isEnglish ? 'Polar RI (individual records, not a mean)' : '极性 RI（逐条记录，非均值）', summaryPolarRi],
                     ['主要官能团', summaryFlavorDb.functional_groups],
                     ['化合物分类', summaryIntegrated.profile?.smart_classification?.zh || summaryIntegrated.profile?.smart_classification?.en],
                     ['风味描述词', summaryFema.flavor_profile],

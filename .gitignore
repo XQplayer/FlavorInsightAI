@@ -35,6 +35,15 @@ frontend/dist/
 *.xls
 !resources/shimadzu/templates/*.xlsx
 data/
+# Only the reviewed numerical RI release is public; keep all other data ignored.
+!/frontend/public/data/
+/frontend/public/data/*
+!/frontend/public/data/retention-index/
+/frontend/public/data/retention-index/*
+!/frontend/public/data/retention-index/nist23-ri-20261224-v1/
+/frontend/public/data/retention-index/nist23-ri-20261224-v1/*
+!/frontend/public/data/retention-index/nist23-ri-20261224-v1/manifest.json
+!/frontend/public/data/retention-index/nist23-ri-20261224-v1/*.json.gz.bin
 Flavor Library _ FEMA.html
 Flavor Library _ FEMA_files/
 

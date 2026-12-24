@@ -86,6 +86,40 @@ constants, and thermochemistry. FlavorThresholdDB does not copy or redistribute
 NIST spectra. A presence flag means that the checked NIST page advertised the
 section; it is not a local scientific validation of the underlying record.
 
+### Separately supplied RI observations
+
+The optional, versioned RI search resource is separate from the WebBook
+link-and-presence adapter. It uses the user's already-separated plain numerical
+RI CSV exports, not native NIST libraries or spectrum peak arrays. Public upload
+of these selected exports was explicitly requested after the commercial-source
+restriction was shown to the user; independent redistribution permission was
+not supplied or verified. That limitation remains in the resource manifest and
+the interface and must not be described as an open-data license.
+
+Only exact, checksum-valid CAS associations enter compound retrieval. Records
+without CAS remain accounted for in the local rejection/lineage audit rather
+than being guessed from names or native C/U/R identifiers. Category and
+stationary-phase folders overlap, so the builder reads the three category CSVs
+plus the unclassified-record CSV exactly once, with source-offset conflict
+checks. It verifies consumed file bytes against the supplied delivery checksums,
+the adjudication-JSON hashes, mapping consistency, class counts, and immutable
+source hashes before staging the resource.
+
+Source classifications remain Standard polar, Standard non-polar, Semi-standard
+non-polar, and unclassified. The third label is not silently reinterpreted as
+chemically equivalent to semi-polar. The supplied SP alias is retained with the
+source export's context warning, not reassigned from a column's chemistry.
+Original stationary-phase names and their reviewed canonical groups are both
+preserved; DB-Wax and DB-Wax Etr, for example, are not merged.
+
+RI values are individual observations. No new cross-column or cross-method
+median, range or selected "standard RI" is computed. Unnamed experimental fields
+are preserved as their original array, not relabelled as verified temperature,
+index definition or full literature citations without a field dictionary.
+Source offsets, native identifiers, CSV record numbers and source hashes remain
+traceable. RI export is distinct from threshold rows so the two evidence sets
+do not form a misleading Cartesian product.
+
 ## ChEBI, Rhea, and UniProt relationship layer
 
 ChEBI is the identity bridge. Automatic expansion to Rhea is permitted only

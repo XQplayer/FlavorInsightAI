@@ -18,6 +18,7 @@ import {
 import { parseProcessingLocation, processingViewHref } from './processingRoutes.js';
 import { saveAuthIntent, takeAuthIntent } from './authIntent.js';
 import { supabase } from '../lib/supabase.js';
+import { warmupShimadzuProxy } from '../lib/shimadzuDataRequest.js';
 
 const DatabaseOverviewPage = lazy(() => import('../pages/DatabaseOverviewPage.jsx'));
 const DataProcessingPage = lazy(() => import('../pages/DataProcessingPage.jsx'));
@@ -203,6 +204,10 @@ export default function PlatformApp() {
   const [authSession, setAuthSession] = useState(null);
   const [resumeIntent, setResumeIntent] = useState(null);
   const [loginPrompt, setLoginPrompt] = useState('');
+
+  useEffect(() => {
+    void warmupShimadzuProxy();
+  }, []);
 
   useEffect(() => {
     if (!supabase) return undefined;

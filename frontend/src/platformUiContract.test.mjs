@@ -38,6 +38,11 @@ const loginSource = await readFile(
 ).catch(error => error.code === 'ENOENT' ? '' : Promise.reject(error));
 const preferenceSource = await readFile(new URL('./app/platformPreferences.js', import.meta.url), 'utf8');
 
+test('starts best-effort proxy warmup at platform mount without waiting for readiness', () => {
+  assert.match(platformAppSource, /import\s*\{\s*warmupShimadzuProxy\s*\}\s*from\s*'\.\.\/lib\/shimadzuDataRequest\.js'/);
+  assert.match(platformAppSource, /useEffect\(\(\) => \{\s*void warmupShimadzuProxy\(\);\s*\}, \[\]\)/);
+});
+
 test('defaults to English and routes account actions to one Supabase login page', () => {
   assert.match(preferenceSource, /DEFAULT_LANGUAGE = 'en'/);
   assert.match(platformAppSource, /login: 'Account access \| FlavorInsight AI'/);

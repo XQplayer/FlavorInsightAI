@@ -33,10 +33,26 @@ export async function requestShimadzuJson(url, { fetchImpl = fetch, signal, time
   }
 }
 
-export async function checkShimadzuProxyHealth({ signal } = {}) {
+export async function checkShimadzuProxyHealth({ signal, fetchImpl = fetch, attempts = 1, retryDelayMs = 250, timeoutMs = 75000 } = {}) {
   const health = await requestShimadzuJson(`${SHIMADZU_DATA_API_URL.replace(/\/$/, '')}/health`, {
-    signal, cache: 'no-store', attempts: 1, timeoutMs: 75000,
+    signal, fetchImpl, cache: 'no-store', attempts, retryDelayMs, timeoutMs,
   })
   if (health?.ok !== true || health.service !== 'flavor_data_proxy') throw new Error('INVALID_SHIMADZU_PROXY_HEALTH')
   return health
 }
+
+// Best-effort prewarming, not a readiness cache or a task-creation gate.
+// Share one finite operation for this document, including StrictMode remounts and SPA navigation.
+// Four 35s attempts plus three 20s pauses have a nominal 200s budget; idle tabs can delay timers.
+// Nothing runs periodically, and the analysis page still performs independent fresh health checks.
+export function createShimadzuProxyWarmup(checkHealth = checkShimadzuProxyHealth) {
+  let operation
+  return () => {
+    operation ??= Promise.resolve()
+      .then(() => checkHealth({ attempts: 4, retryDelayMs: 20000, timeoutMs: 35000 }))
+      .catch(() => null)
+    return operation
+  }
+}
+
+export const warmupShimadzuProxy = createShimadzuProxyWarmup()
