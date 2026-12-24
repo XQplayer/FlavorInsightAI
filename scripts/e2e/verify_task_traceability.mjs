@@ -19,6 +19,10 @@ await new Promise(resolve => allocator.close(resolve))
 const url = `http://127.0.0.1:${port}/FlavorInsightAI/data-processing/`
 const preview = spawn(process.execPath, [path.join(root, 'frontend/node_modules/vite/bin/vite.js'), 'preview', '--host', '127.0.0.1', '--port', String(port), '--strictPort'], { cwd: path.join(root, 'frontend'), windowsHide: true, stdio: 'ignore' })
 const resource = name => path.join(root, 'resources/shimadzu/templates', name)
+const routeHealthyProxy = context => context.route(
+  url => url.port === '8787' && url.pathname === '/health',
+  route => route.fulfill({ headers: { 'access-control-allow-origin': '*' }, json: { ok: true, service: 'flavor_data_proxy' } }),
+)
 let browser
 async function choose(page, raw, name = '编号回归测试', classification = false) {
   await page.goto(url)
@@ -54,6 +58,7 @@ try {
   for (const width of [1440, 390]) {
     const context = await browser.newContext({ viewport: { width, height: 950 }, acceptDownloads: true })
     await context.route(/^https?:\/\/(?!127\.0\.0\.1)/, route => route.abort())
+    await routeHealthyProxy(context)
     const page = await context.newPage()
     const errors = []
     page.on('pageerror', e => errors.push(e.message))
@@ -123,7 +128,8 @@ try {
   }
   const context = await browser.newContext({ viewport: { width: 390, height: 950 }, acceptDownloads: true })
   // Hold enrichment responses so cancellation is exercised deterministically on a real Worker.
-  await context.route(/\/(fema|flavordb|pubchem|compound|structure|health)/i, async route => { await new Promise(resolve => setTimeout(resolve, 1500)); await route.abort().catch(() => {}) })
+  await context.route(/\/(fema|flavordb|pubchem|compound|structure)/i, async route => { await new Promise(resolve => setTimeout(resolve, 1500)); await route.abort().catch(() => {}) })
+  await routeHealthyProxy(context)
   const page = await context.newPage()
   const longName = '独立取消与长名称回归测试'.repeat(6)
   await choose(page, resource('Shimadzu_Raw_Workbook_Example.xlsx'), longName, true)

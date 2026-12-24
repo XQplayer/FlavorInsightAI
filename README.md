@@ -43,6 +43,7 @@ This repository provides a bilingual flavor-research interface, source-aware com
 - “估算参考 OAV”有明确单位及适用边界；技术平行样不能直接视为独立生物重复。
 - 原始工作簿在运行浏览器处理；云端账号、审批及结果保留按平台配置执行。结果包与质量记录应自行保存。
 - 岛津第 06 步按矩阵导出时，去除该矩阵所有样品浓度均缺失的化合物行。数值 0 保留；存在有效平行浓度但缺少均值时，保留该化合物行且不补算均值。CV 筛选前后分别判断，第 05 步的全项目表不变。
+- 岛津新建分析会预检数据代理的 `/health`，可点击「刷新代理状态」。正式创建或重新运行任务前重新检查；只有返回 `ok: true` 且服务为 `flavor_data_proxy` 才能开始。第 06 步的平行浓度表与 Mean 表按 CAS 保留第 04 步的 Name、Mol.Form、Mol.Weight、Proc.To、Ret. Index 和 Retention Index，不重算这些数据。
 - 本地历史证据保留七天、元数据九十天，每个浏览器/账户最多100条；存储满时提示，不覆盖旧证据。
 - 数据分析/导出边界见 [分析工作台说明](docs/analysis-workbench.md)。
 

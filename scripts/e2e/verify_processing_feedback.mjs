@@ -19,8 +19,13 @@ const preview = spawn(process.execPath, [vite, 'preview', '--host', '127.0.0.1',
 })
 let browser
 
-async function openPage(width) {
+async function openPage(width, health = { ready: true }) {
   const page = await browser.newPage({ viewport: { width, height: 900 } })
+  await page.route(url => url.port === '8787' && url.pathname === '/health', route => route.fulfill({
+    status: 200,
+    headers: { 'access-control-allow-origin': '*' },
+    json: health.ready ? { ok: true, service: 'flavor_data_proxy' } : { ok: true, service: 'not_the_data_proxy' },
+  }))
   await page.goto(url)
   await page.locator('.shimadzu-run-button').waitFor()
   return page
@@ -47,8 +52,26 @@ try {
   try { browser = await chromium.launch({ headless: true }) }
   catch { browser = await chromium.launch({ headless: true, executablePath: 'C:/Program Files/Google/Chrome/Application/chrome.exe' }) }
 
-  const desktop = await openPage(1440)
+  const health = { ready: false }
+  const desktop = await openPage(1440, health)
   await chooseInputs(desktop, path.join(root, 'resources/shimadzu/templates/Shimadzu_Raw_Workbook_Example.xlsx'))
+  const refresh = desktop.getByRole('button', { name: /Refresh proxy status|刷新代理状态/ })
+  const start = desktop.locator('.shimadzu-run-button')
+  assert.equal(await start.isDisabled(), true, 'a 200 from the wrong service must not permit task creation')
+  await desktop.getByText(/Proxy check failed|代理检查未通过/).first().waitFor()
+  health.ready = true
+  await refresh.focus()
+  await refresh.press('Enter')
+  await desktop.getByText(/Proxy healthy|代理正常/).first().waitFor()
+  assert.equal(await start.isEnabled(), true)
+  health.ready = false
+  await start.click()
+  await desktop.getByText(/Proxy check failed|代理检查未通过/).first().waitFor()
+  assert.equal(await start.isDisabled(), true, 'an expired readiness result must be checked again before creating a task')
+  assert.match(desktop.url(), /\/data-processing\/$/)
+  health.ready = true
+  await refresh.click()
+  await desktop.getByText(/Proxy healthy|代理正常/).first().waitFor()
   await desktop.locator('.shimadzu-run-button').click()
   await desktop.locator('.platform-shell__subnav-link').filter({ hasText: /Task management|任务管理/ }).click()
   await desktop.locator('.processing-tasks').waitFor()

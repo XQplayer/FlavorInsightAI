@@ -36,4 +36,13 @@ test('synthetic solid pipeline ZIP preserves mass units through Stage4-6 and OAV
   assert.ok(sheets[0].rows[0].cells.includes('SampleA-1（μg/kg）'));assert.ok(!sheets[0].rows[0].cells.includes('SampleA-1（μg/mL）'));
   const sixth=Object.keys(zip.files).find(n=>n.includes('06_按矩阵拆分')&&n.endsWith('Mean浓度.xlsx'));
   assert.ok(readWorkbookSheets(await zip.file(sixth).async('uint8array'))[0].rows[0].cells.includes('SampleA Mean（μg/kg）'));
+  const columns=['Name','Mol.Form','Mol.Weight','Proc.To','Ret. Index','Retention Index'];
+  const stage4Data=JSON.parse(await zip.file('04_跨样品合并与半定量/data.json').async('string'));
+  const reference=stage4Data.table.rows.find(row=>row['CAS #']==='141-78-6');
+  assert.equal(reference['Mol.Form'],'C4H8O2');
+  for(const filename of Object.keys(zip.files).filter(n=>n.includes('06_按矩阵拆分')&&n.endsWith('.xlsx'))){
+    const matrices=XLSX.read(await zip.file(filename).async('uint8array'));
+    const row=XLSX.utils.sheet_to_json(matrices.Sheets[matrices.SheetNames[0]]).find(row=>row['CAS #']==='141-78-6');
+    assert.deepEqual(columns.map(column=>row[column]),columns.map(column=>reference[column]));
+  }
 });

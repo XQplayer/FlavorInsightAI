@@ -420,8 +420,8 @@ function stage5(stage4Data, { enableCvScreening = true, cvThreshold = 30 } = {})
   }
 }
 
-function stage6(stage5Data) {
-  const split = splitV2Matrices({ stage5Data })
+function stage6(stage5Data, stage4Data) {
+  const split = splitV2Matrices({ stage5Data, stage4Table: stage4Data.table })
   return {
     schemaVersion: 'shimadzu-v2-stage6-1', stage: V2_STAGE_DIRECTORIES[6], createdAt: new Date().toISOString(),
     ...split, issues: [],
@@ -524,7 +524,7 @@ export async function runShimadzuBrowserPipeline({
     () => stage3(stages[2], stages[0].samples),
     () => stage4(stages[3], stages[0].samples),
     () => stage5(stages[4], { enableCvScreening, cvThreshold }),
-    () => stage6(stages[5]),
+    () => stage6(stages[5], stages[4]),
   ]
   const manifests = []
   for (let index = 0; index < builders.length; index += 1) {

@@ -1,5 +1,7 @@
 import { concentrationColumn,commonResultUnit } from './v2-concentration-units.mjs';
+import { STAGE4_BASE_COLUMNS } from './v2-semiquant-stage.mjs';
 const fail = (code, details = {}) => Object.assign(new Error(code), { code, ...details });
+const PEAK_METADATA_COLUMNS = STAGE4_BASE_COLUMNS.slice(1);
 
 function requireTable(stage5Data, key) {
   const table = stage5Data?.[key];
@@ -8,12 +10,31 @@ function requireTable(stage5Data, key) {
   return table;
 }
 
-function projectTable(table, columns, rowIndices) {
-  for (const column of columns) if (!table.columns.includes(column)) throw fail("MISSING_STAGE5_COLUMN", { column });
+function projectTable(table, columns, rowIndices, peakMetadata) {
+  for (const column of columns) {
+    if (!table.columns.includes(column) && !(peakMetadata && PEAK_METADATA_COLUMNS.includes(column))) {
+      throw fail("MISSING_STAGE5_COLUMN", { column });
+    }
+  }
   return {
     columns: [...columns],
-    rows: rowIndices.map((index) => Object.fromEntries(columns.map((column) => [column, table.rows[index][column] ?? "NA"]))),
+    rows: rowIndices.map((index) => {
+      const source = table.rows[index];
+      const metadata = peakMetadata?.get(source["CAS #"]);
+      return Object.fromEntries(columns.map((column) => [column, (metadata && PEAK_METADATA_COLUMNS.includes(column) ? metadata[column] : source[column]) ?? "NA"]));
+    }),
   };
+}
+
+function indexPeakMetadata(stage4Table, beforeTriplicate) {
+  if (stage4Table === undefined) return null;
+  if (!Array.isArray(stage4Table?.rows) || !STAGE4_BASE_COLUMNS.every(column => stage4Table.columns?.includes(column))) {
+    throw fail("INVALID_STAGE4_METADATA");
+  }
+  const byCas = new Map(stage4Table.rows.map(row => [row["CAS #"], row]));
+  if (byCas.size !== stage4Table.rows.length || byCas.size !== beforeTriplicate.rows.length
+    || beforeTriplicate.rows.some(row => !byCas.has(row["CAS #"]))) throw fail("MATRIX_METADATA_CAS_MISMATCH");
+  return byCas;
 }
 
 function presentRowIndices(table, sampleColumns) {
@@ -32,7 +53,7 @@ function assertSameCasOrder(tables) {
   }
 }
 
-export function splitV2Matrices({ stage5Data }) {
+export function splitV2Matrices({ stage5Data, stage4Table }) {
   if (stage5Data?.stage !== "05_统计_CV_CAS与QC") throw fail("INVALID_STAGE5_DATA");
   const sampleOrder = stage5Data.sampleOrder;
   const groupOrder = stage5Data.groupOrder;
@@ -54,7 +75,9 @@ export function splitV2Matrices({ stage5Data }) {
   const afterTriplicate = requireTable(stage5Data, "triplicateAfter");
   const afterMean = requireTable(stage5Data, "meanSdAfter");
   assertSameCasOrder([beforeTriplicate, beforeMean, afterTriplicate, afterMean]);
+  const peakMetadata = indexPeakMetadata(stage4Table, beforeTriplicate);
   const identityColumns = V2_OPTIONAL_COMPOUND_METADATA_COLUMNS.filter(column => beforeTriplicate.columns.includes(column));
+  const metadataColumns = ["CAS #", ...(peakMetadata ? PEAK_METADATA_COLUMNS : ["Name"]), ...identityColumns];
 
   const matrixOrder = [];
   for (const sample of sampleOrder) {
@@ -68,8 +91,8 @@ export function splitV2Matrices({ stage5Data }) {
     const unit=commonResultUnit(sampleNames.map(n=>configBySample.get(n)));
     if (sampleNames.length === 0 || groupNames.length === 0) throw fail("EMPTY_MATRIX", { matrixName });
     const sampleColumns = sampleNames.map((sample) => concentrationColumn(sample,configBySample.get(sample)));
-    const triplicateColumns = ["CAS #", "Name", ...identityColumns, ...sampleColumns];
-    const meanColumns = ["CAS #", "Name", ...identityColumns, ...groupNames.map((group) => `${group} Mean（${unit}）`)];
+    const triplicateColumns = [...metadataColumns, ...sampleColumns];
+    const meanColumns = [...metadataColumns, ...groupNames.map((group) => `${group} Mean（${unit}）`)];
     // Use replicate evidence for both tables: an incomplete triplicate can lack a Mean
     // without being absent from the matrix. CAS order was validated across all tables.
     const beforeRows = presentRowIndices(beforeTriplicate, sampleColumns);
@@ -78,10 +101,10 @@ export function splitV2Matrices({ stage5Data }) {
       matrixName,
       sampleNames,
       groupNames,
-      beforeTriplicate: projectTable(beforeTriplicate, triplicateColumns, beforeRows),
-      beforeMean: projectTable(beforeMean, meanColumns, beforeRows),
-      afterTriplicate: projectTable(afterTriplicate, triplicateColumns, afterRows),
-      afterMean: projectTable(afterMean, meanColumns, afterRows),
+      beforeTriplicate: projectTable(beforeTriplicate, triplicateColumns, beforeRows, peakMetadata),
+      beforeMean: projectTable(beforeMean, meanColumns, beforeRows, peakMetadata),
+      afterTriplicate: projectTable(afterTriplicate, triplicateColumns, afterRows, peakMetadata),
+      afterMean: projectTable(afterMean, meanColumns, afterRows, peakMetadata),
       rowCounts: { input: beforeTriplicate.rows.length, before: beforeRows.length, after: afterRows.length },
     };
   });
