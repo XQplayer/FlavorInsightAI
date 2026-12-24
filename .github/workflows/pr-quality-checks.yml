@@ -68,6 +68,11 @@ jobs:
       - name: Platform contract tests
         working-directory: frontend
         run: pnpm run test:platform
+
+      - name: Diagram Studio unit tests
+        working-directory: frontend
+        run: pnpm run test:diagram
+
       - name: AI assistant transport and route tests
         working-directory: frontend
         run: pnpm exec node --test src/lib/aiChatClient.test.mjs src/platformRouterIntegration.test.mjs
