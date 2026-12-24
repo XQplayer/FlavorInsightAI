@@ -8,12 +8,20 @@ function requireTable(stage5Data, key) {
   return table;
 }
 
-function projectTable(table, columns) {
+function projectTable(table, columns, rowIndices) {
   for (const column of columns) if (!table.columns.includes(column)) throw fail("MISSING_STAGE5_COLUMN", { column });
   return {
     columns: [...columns],
-    rows: table.rows.map((row) => Object.fromEntries(columns.map((column) => [column, row[column] ?? "NA"]))),
+    rows: rowIndices.map((index) => Object.fromEntries(columns.map((column) => [column, table.rows[index][column] ?? "NA"]))),
   };
+}
+
+function presentRowIndices(table, sampleColumns) {
+  const indices = [];
+  for (const [index, row] of table.rows.entries()) {
+    if (sampleColumns.some((column) => Number.isFinite(row[column]))) indices.push(index);
+  }
+  return indices;
 }
 
 function assertSameCasOrder(tables) {
@@ -59,16 +67,22 @@ export function splitV2Matrices({ stage5Data }) {
     const groupNames = groupOrder.filter((group) => sampleNames.some((sample) => configBySample.get(sample).sampleGroup === group));
     const unit=commonResultUnit(sampleNames.map(n=>configBySample.get(n)));
     if (sampleNames.length === 0 || groupNames.length === 0) throw fail("EMPTY_MATRIX", { matrixName });
-    const triplicateColumns = ["CAS #", "Name", ...identityColumns, ...sampleNames.map((sample) => concentrationColumn(sample,configBySample.get(sample)))];
+    const sampleColumns = sampleNames.map((sample) => concentrationColumn(sample,configBySample.get(sample)));
+    const triplicateColumns = ["CAS #", "Name", ...identityColumns, ...sampleColumns];
     const meanColumns = ["CAS #", "Name", ...identityColumns, ...groupNames.map((group) => `${group} Mean（${unit}）`)];
+    // Use replicate evidence for both tables: an incomplete triplicate can lack a Mean
+    // without being absent from the matrix. CAS order was validated across all tables.
+    const beforeRows = presentRowIndices(beforeTriplicate, sampleColumns);
+    const afterRows = presentRowIndices(afterTriplicate, sampleColumns);
     return {
       matrixName,
       sampleNames,
       groupNames,
-      beforeTriplicate: projectTable(beforeTriplicate, triplicateColumns),
-      beforeMean: projectTable(beforeMean, meanColumns),
-      afterTriplicate: projectTable(afterTriplicate, triplicateColumns),
-      afterMean: projectTable(afterMean, meanColumns),
+      beforeTriplicate: projectTable(beforeTriplicate, triplicateColumns, beforeRows),
+      beforeMean: projectTable(beforeMean, meanColumns, beforeRows),
+      afterTriplicate: projectTable(afterTriplicate, triplicateColumns, afterRows),
+      afterMean: projectTable(afterMean, meanColumns, afterRows),
+      rowCounts: { input: beforeTriplicate.rows.length, before: beforeRows.length, after: afterRows.length },
     };
   });
 
