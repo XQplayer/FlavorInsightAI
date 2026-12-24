@@ -1,0 +1,12 @@
+.mermaid-diagram { color: var(--platform-ink, #102a43); background: var(--platform-surface, #fff); border: 1px solid var(--platform-border, #d5e0ec); border-radius: var(--radius-panel, 16px); overflow: hidden; }
+.mermaid-diagram--dark { color: #e2e8f0; background: #111827; border-color: #334155; }
+.mermaid-diagram__toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px 12px; border-bottom: 1px solid currentColor; }
+.mermaid-diagram__toolbar button { min-width: 36px; min-height: 36px; padding: 4px 10px; border: 1px solid #94a3b8; border-radius: 8px; color: inherit; background: transparent; cursor: pointer; }
+.mermaid-diagram__toolbar button:disabled { opacity: .45; cursor: default; }
+.mermaid-diagram__toolbar button:focus-visible, .mermaid-diagram__viewport:focus-visible { outline: 3px solid var(--platform-focus, #2563eb); outline-offset: 2px; }
+.mermaid-diagram__toolbar output { min-width: 3.5em; text-align: center; }
+.mermaid-diagram__viewport { min-height: 180px; max-height: 70vh; overflow: auto; padding: 20px; cursor: grab; touch-action: pan-x pan-y; }
+.mermaid-diagram__viewport:active { cursor: grabbing; }
+.mermaid-diagram__graphic { margin-inline: auto; }
+.mermaid-diagram__graphic svg { width: 100%; max-width: none !important; height: auto; }
+@media (max-width: 600px) { .mermaid-diagram__viewport { padding: 10px; } .mermaid-diagram__toolbar { gap: 4px; } }

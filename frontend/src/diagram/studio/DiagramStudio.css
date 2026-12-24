@@ -1,0 +1,59 @@
+* { box-sizing: border-box; }
+body { margin: 0; }
+.diagram-studio { --studio-bg:#f4f7fb; --studio-panel:#fff; --studio-ink:#102a43; --studio-muted:#61758b; --studio-line:#d8e2ec; --studio-soft:#edf3f8; --studio-accent:#245d87; --studio-warn:#9a5b15; min-height:100vh; background:var(--studio-bg); color:var(--studio-ink); font-family:Inter,"Noto Sans SC",system-ui,sans-serif; }
+.diagram-studio--dark { --studio-bg:#0c1522; --studio-panel:#142233; --studio-ink:#edf5fb; --studio-muted:#a7b8c9; --studio-line:#2c4055; --studio-soft:#203247; --studio-accent:#80c9e8; --studio-warn:#f3bc74; }
+.diagram-studio button,.diagram-studio input,.diagram-studio select,.diagram-studio textarea { font:inherit; }
+.diagram-studio button { cursor:pointer; }
+.diagram-studio button:disabled { opacity:.48; cursor:default; }
+.diagram-studio button:focus-visible,.diagram-studio input:focus-visible,.diagram-studio select:focus-visible,.diagram-studio textarea:focus-visible,.diagram-studio a:focus-visible { outline:3px solid #4aa9d4; outline-offset:2px; }
+.diagram-studio__skip { position:absolute; left:-9999px; top:8px; z-index:20; padding:10px; background:var(--studio-panel); color:var(--studio-ink); }
+.diagram-studio__skip:focus { left:8px; }
+.diagram-studio__header { display:flex; justify-content:space-between; align-items:center; gap:24px; padding:20px clamp(18px,3vw,44px); border-bottom:1px solid var(--studio-line); background:var(--studio-panel); }
+.diagram-studio__header h1 { margin:2px 0 4px; font-size:clamp(24px,2.1vw,32px); letter-spacing:-.035em; }
+.diagram-studio__header p { margin:0; color:var(--studio-muted); font-size:13px; }
+.diagram-studio__eyebrow { font-size:10px!important; font-weight:800; letter-spacing:.17em; color:var(--studio-accent)!important; text-transform:uppercase; }
+.diagram-studio__header-actions { display:flex; flex-wrap:wrap; align-items:center; justify-content:flex-end; gap:8px; }
+.diagram-studio__header-actions button,.diagram-studio__canvas-heading button,.diagram-studio__section-heading button,.diagram-studio__source-actions button { min-height:36px; padding:7px 12px; border:1px solid var(--studio-line); border-radius:9px; background:var(--studio-panel); color:var(--studio-ink); }
+.diagram-studio__header-actions .diagram-studio__primary { background:#245d87; color:#fff; border-color:#245d87; font-weight:700; }
+.diagram-studio__badge { display:inline-flex; padding:7px 10px; border:1px solid #9bc4b3; border-radius:999px; color:#1a7550; background:#eaf8ef; font-size:11px; font-weight:700; white-space:nowrap; }
+.diagram-studio__badge--warning { color:#9a5b15; border-color:#f0c493; background:#fff4e5; }
+.diagram-studio__body { display:grid; grid-template-columns:minmax(210px,240px) minmax(0,1fr) minmax(270px,320px); align-items:start; gap:18px; max-width:1800px; margin:auto; padding:20px clamp(14px,2vw,34px) 54px; }
+.diagram-studio__rail,.diagram-studio__inspector { display:grid; gap:14px; }
+.diagram-studio__rail section,.diagram-studio__inspector section,.diagram-studio__source,.diagram-studio__history { padding:16px; background:var(--studio-panel); border:1px solid var(--studio-line); border-radius:16px; box-shadow:0 6px 18px rgba(10,34,59,.035); }
+.diagram-studio h2 { margin:0 0 12px; font-size:15px; letter-spacing:-.01em; }
+.diagram-studio h3 { margin:14px 0 6px; font-size:10px; color:var(--studio-muted); letter-spacing:.12em; text-transform:uppercase; }
+.diagram-studio__section-heading { display:flex; align-items:center; justify-content:space-between; gap:6px; margin-bottom:10px; }
+.diagram-studio__section-heading h2 { margin:0; }
+.diagram-studio__section-heading button { min-height:30px; padding:4px 8px; font-size:12px; }
+.diagram-studio__muted { margin:7px 0 0; color:var(--studio-muted); font-size:12px; line-height:1.5; }
+.diagram-studio__template,.diagram-studio__saved { display:flex; width:100%; justify-content:space-between; align-items:center; gap:8px; padding:9px 10px; border:0; border-radius:9px; background:transparent; color:var(--studio-ink); text-align:left; font-size:12px; }
+.diagram-studio__template:hover,.diagram-studio__saved:hover { background:var(--studio-soft); }
+.diagram-studio__template small,.diagram-studio__saved small { color:var(--studio-muted); font-size:10px; white-space:nowrap; }
+.diagram-studio__main { min-width:0; display:grid; gap:16px; }
+.diagram-studio__canvas-heading { display:flex; align-items:center; justify-content:space-between; gap:12px; padding:4px 2px; }
+.diagram-studio__canvas-heading h2 { margin:3px 0 0; font-size:22px; }
+.diagram-studio__canvas-hint { margin:-8px 2px 2px; color:var(--studio-muted); font-size:11px; }
+.diagram-studio .mermaid-diagram { border-color:var(--studio-line); box-shadow:0 12px 30px rgba(10,34,59,.055); }
+.diagram-studio .mermaid-diagram__viewport { min-height:390px; max-height:65vh; }
+.diagram-studio__source textarea { width:100%; min-height:180px; resize:vertical; border:1px solid var(--studio-line); border-radius:10px; padding:12px; background:var(--studio-bg); color:var(--studio-ink); font:12px/1.55 ui-monospace,SFMono-Regular,Consolas,monospace; }
+.diagram-studio__source-actions { display:flex; flex-wrap:wrap; gap:8px; margin-top:10px; }
+.diagram-studio__source-actions button { font-size:12px; }
+.diagram-studio__warning,.diagram-studio__diagnostic { padding:10px 12px; border-radius:9px; color:var(--studio-warn); background:color-mix(in srgb,var(--studio-warn) 10%,var(--studio-panel)); font-size:12px; line-height:1.5; }
+.diagram-studio__diagnostic { color:#b53e35; }
+.diagram-studio__history ol { margin:0; padding-left:18px; }
+.diagram-studio__history li { display:flex; justify-content:space-between; gap:8px; padding:6px 0; font-size:12px; }
+.diagram-studio__history small { color:var(--studio-muted); white-space:nowrap; }
+.diagram-studio__inspector label { display:grid; gap:6px; margin:10px 0; font-size:11px; font-weight:700; color:var(--studio-muted); }
+.diagram-studio__inspector input,.diagram-studio__inspector select,.diagram-studio__inspector textarea { width:100%; min-height:36px; padding:7px 9px; border:1px solid var(--studio-line); border-radius:8px; background:var(--studio-panel); color:var(--studio-ink); font-size:12px; font-weight:400; }
+.diagram-studio__inspector input[type=color] { padding:3px; }
+.diagram-studio__field-stack { padding-top:10px; border-top:1px solid var(--studio-line); }
+.diagram-studio__field-stack small { color:var(--studio-muted); font-size:10px; }
+.diagram-studio__chip-list { display:flex; flex-wrap:wrap; gap:6px; max-height:160px; overflow:auto; margin-bottom:10px; }
+.diagram-studio__chip-list button { padding:5px 8px; border:1px solid var(--studio-line); border-radius:8px; background:var(--studio-soft); color:var(--studio-ink); font-size:11px; }
+.diagram-studio__chip-list button.is-selected { border-color:var(--studio-accent); color:var(--studio-accent); font-weight:800; }
+.diagram-studio__danger { min-height:30px; border:0; background:transparent; color:#c34940; font-size:11px; }
+.diagram-studio__group-row { display:flex; gap:6px; margin:6px 0; }
+.diagram-studio__group-row button { border:1px solid var(--studio-line); border-radius:7px; background:var(--studio-panel); color:#c34940; }
+.diagram-studio__notice { position:fixed; z-index:5; left:50%; bottom:12px; transform:translateX(-50%); max-width:min(90vw,700px); padding:9px 16px; border:1px solid var(--studio-line); border-radius:999px; background:var(--studio-panel); color:var(--studio-ink); box-shadow:0 6px 18px rgba(0,0,0,.1); text-align:center; font-size:11px; }
+@media (max-width:1100px) { .diagram-studio__body { grid-template-columns:minmax(180px,220px) minmax(0,1fr); } .diagram-studio__inspector { grid-column:1/-1; grid-template-columns:repeat(2,minmax(0,1fr)); } }
+@media (max-width:700px) { .diagram-studio__header { display:block; padding:16px; } .diagram-studio__header-actions { justify-content:flex-start; margin-top:14px; } .diagram-studio__body { display:flex; flex-direction:column; padding:12px 12px 70px; } .diagram-studio__rail,.diagram-studio__inspector,.diagram-studio__main { width:100%; } .diagram-studio__rail { max-height:250px; overflow:auto; grid-template-columns:repeat(2,minmax(0,1fr)); } .diagram-studio__rail section:nth-child(2) { grid-column:1/-1; } .diagram-studio__inspector { display:grid; grid-template-columns:1fr; } .diagram-studio .mermaid-diagram__viewport { min-height:280px; } .diagram-studio__notice { width:calc(100% - 24px); border-radius:12px; } }
